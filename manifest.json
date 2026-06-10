@@ -1,0 +1,14 @@
+{
+  "name": "MK QC 工具箱",
+  "short_name": "QC 工具箱",
+  "description": "現場 QC / 紡織 / 染整自建小工具站（展示版）。零相依、可離線、加到主畫面即 App。",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f1620",
+  "theme_color": "#2f6f8f",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

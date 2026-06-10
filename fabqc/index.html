@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>FabQC 驗布 · HTML 版</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div class="topbar">
+  <h1 onclick="app.backToList()">FabQC 驗布 <span class="ver">HTML 版 · A階段</span></h1>
+  <span class="badge off">離線</span>
+  <span class="badge gu hide" id="guBadge">GU 模式</span>
+  <span class="badge save hide" id="saveBadge">已暫存</span>
+  <button class="tbtn lay" id="layoutBtn" onclick="app.cycleLayout()" title="切換版面：自動 / 平板 / 手機">🖥 自動</button>
+  <span class="sp"></span>
+  <span id="userArea" class="hide" style="display:flex; align-items:center; gap:8px">👤&nbsp;<b id="userName" style="font-weight:700"></b>
+    <button class="tbtn" onclick="app.logout()">登出</button></span>
+  <!-- 清單頁 nav -->
+  <span id="navList" class="hide" style="display:flex; gap:8px; align-items:center">
+    <button class="tbtn" id="usersBtn" onclick="app.openUsers()">使用者</button>
+    <button class="tbtn primary" onclick="app.newInspection()">＋ 新驗布</button></span>
+  <!-- 驗布單 nav -->
+  <span id="navInsp" class="hide" style="display:flex; gap:10px; align-items:center">
+    <button class="tbtn" id="guToggle" onclick="app.toggleGU()">切 GU 軌</button>
+    <button class="tbtn" onclick="app.exportJSON()">匯出 JSON</button>
+    <button class="tbtn primary" onclick="app.openReport()">報告預覽</button>
+    <button class="back" onclick="app.backToList()">← 清單</button>
+  </span>
+  <span id="navUsers" class="hide"><button class="back" onclick="app.backToList()">← 清單</button></span>
+</div>
+
+<!-- ===== 登入 ===== -->
+<div class="login-screen hide" id="loginScreen">
+  <div class="login-card">
+    <div class="login-logo">FabQC 驗布</div>
+    <div class="login-sub">面料品管系統 · HTML 版（離線登入）</div>
+    <div class="f"><label>帳號</label><input id="lg_acct" autocomplete="username" autocapitalize="none"></div>
+    <div class="f"><label>密碼</label><input id="lg_pw" type="password" autocomplete="current-password"></div>
+    <div class="login-err hide" id="lg_err"></div>
+    <button class="login-btn" id="lg_btn" onclick="app.doLogin()">登入</button>
+    <div class="login-hint">本機帳號，無需後端</div>
+  </div>
+</div>
+
+<!-- ===== 清單首頁 ===== -->
+<div class="wrap hide" id="listScreen"></div>
+
+<!-- ===== 使用者管理 ===== -->
+<div class="wrap hide" id="usersScreen"></div>
+
+<!-- ===== 驗布單 ===== -->
+<div class="wrap hide" id="inspScreen">
+  <!-- 驗布單頂列 -->
+  <div class="card"><div class="bd" style="padding:12px 16px">
+    <div class="grid meta-grid">
+      <div class="f" style="min-width:130px"><label>驗布單號</label><div id="inspIdLbl" style="font-weight:700; padding:7px 0; color:var(--accent)">—</div></div>
+      <div class="f"><label>驗布類型</label><select id="i_qcType" onchange="app.setMeta()"><option value="AllShipment">全批驗</option><option value="FirstShipment">首批驗</option></select></div>
+      <div class="f"><label>實際驗布日</label><input id="i_realQcDate" type="date" onchange="app.setMeta()"></div>
+      <div class="f"><label>驗貨員</label><input id="i_qcUser" oninput="app.setMeta()" placeholder="姓名"></div>
+    </div>
+  </div></div>
+
+  <!-- ① 訂單資訊 -->
+  <div class="card">
+    <div class="hd" onclick="app.toggleCard(this)">
+      <h2>① 訂單資訊</h2><span class="meta" id="ctxMeta">—</span><span style="color:var(--muted)">▾</span>
+    </div>
+    <div class="bd"><div class="grid ctx-grid" id="ctxForm"></div></div>
+  </div>
+
+  <!-- 顏色 -->
+  <div class="colortabs" id="colorTabs"></div>
+
+  <div class="cols">
+    <!-- 左：逐疋輸入 -->
+    <div class="card">
+      <div class="hd"><h2>② 檢驗資訊 · 逐疋輸入</h2><span class="meta" id="curColor">—</span></div>
+      <div class="bd">
+        <div class="grid" style="grid-template-columns:1fr 1fr; margin-bottom:12px">
+          <div class="f"><label>缸 Lot</label><input id="i_lot" oninput="app.recalc()"></div>
+          <div class="f"><label>疋 Piece</label><input id="i_piece" oninput="app.recalc()"></div>
+        </div>
+        <div class="sec-t">量測</div>
+        <div class="grid meas-grid">
+          <div class="f"><label>標示量 (碼)</label><input id="i_stickerYds" type="number" inputmode="decimal" oninput="app.recalc()"></div>
+          <div class="f"><label>實檢量 (碼)</label><input id="i_checkedYds" type="number" inputmode="decimal" oninput="app.recalc()"></div>
+          <div class="f"><label>可裁幅 (吋)</label><input id="i_widthCut" type="number" inputmode="decimal"></div>
+          <div class="f"><label>全幅 (吋)</label><input id="i_widthFull" type="number" inputmode="decimal"></div>
+          <div class="f"><label>克重 g/m²</label><input id="i_wM2" type="number" inputmode="decimal"></div>
+          <div class="f"><label>克重 g/碼</label><input id="i_wYd" type="number" inputmode="decimal"></div>
+          <div class="f"><label>弓緯</label><input id="i_bow" type="number" inputmode="decimal"></div>
+          <div class="f"><label>斜緯</label><input id="i_skew" type="number" inputmode="decimal"></div>
+        </div>
+
+        <div class="sec-t" style="margin-top:14px">外觀 / 手感（點擊切「不良」）</div>
+        <div class="tog-row" id="togRow"></div>
+
+        <div class="sec-t" style="margin-top:8px">瑕疵扣點（點碼選分數）</div>
+        <div class="dgroups" id="dGroups"></div>
+        <div class="chips" id="draftChips"></div>
+
+        <div class="sec-t" style="margin-top:12px">瑕疵照片</div>
+        <div class="photo-bar">
+          <label class="phbtn">📷 拍照<input type="file" accept="image/*" capture="environment" id="fCam"></label>
+          <label class="phbtn">🖼 相簿<input type="file" accept="image/*" multiple id="fLib"></label>
+          <span class="phhint">掛在此疋，前端壓縮、存本機</span>
+        </div>
+        <div class="thumbs" id="photoThumbs"></div>
+
+        <div class="score">
+          <div class="sc"><div class="l">總扣分</div><div class="v" id="s_ttl">0</div></div>
+          <div class="sc"><div class="l" id="s_avg_l">平均扣點/100碼</div><div class="v" id="s_avg">0</div></div>
+          <div class="sc"><div class="l">損耗率 %</div><div class="v" id="s_loss">0</div></div>
+          <div class="gradebox g-A" id="s_gradebox"><div class="l">疋等</div><div class="v" id="s_grade">A</div></div>
+        </div>
+        <div class="row-btns">
+          <button class="bigbtn ghost" onclick="app.clearDraft()">清空</button>
+          <button class="bigbtn" id="savePieceBtn" onclick="app.savePiece()">＋ 存入此疋</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 右：累積 + 結論 -->
+    <div class="card">
+      <div class="hd"><h2>③ 已驗疋 · 缸彙總</h2><span class="meta" id="accMeta">0 疋</span></div>
+      <div class="bd">
+        <div style="max-height:340px; overflow:auto; border:1px solid var(--line); border-radius:8px">
+          <table id="accTable"><thead><tr>
+            <th class="l">缸/疋</th><th>實檢碼</th><th>扣分</th><th>平均</th><th>損耗%</th><th>疋等</th><th></th>
+          </tr></thead><tbody id="accBody"></tbody></table>
+        </div>
+        <div class="csum">
+          <div class="sc"><div class="l">單色平均扣點</div><div class="v" id="c_avg" style="font-size:20px">0</div></div>
+          <div class="sc"><div class="l">單色損耗率%</div><div class="v" id="c_loss" style="font-size:20px">0</div></div>
+          <div class="gradebox g-A" id="c_gradebox" style="padding:8px"><div class="l">單色等級</div><div class="v" id="c_grade" style="font-size:22px">A</div></div>
+        </div>
+        <div class="sec-t">④ 單色結論 <span id="cc_track" style="color:var(--accent); font-weight:700"></span></div>
+        <div class="concl">
+          <div class="f"><label>Pass / Fail</label>
+            <select id="cc_pf" onchange="app.saveConcl()"><option>Pass</option><option>Fail</option></select></div>
+          <div class="f"><label>標準樣</label>
+            <select id="cc_appr" onchange="app.saveConcl()"><option value="">—</option><option>Y</option><option>N</option></select></div>
+          <div class="f full"><label>結論碼</label><select id="cc_code" onchange="app.saveConcl()"></select></div>
+          <div class="f full"><label>備註</label><input id="cc_remark" oninput="app.saveConcl()" placeholder="（QC 工具不代填，由現場輸入）"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ⑤ 供應商簽名 / 意見 -->
+  <div class="card">
+    <div class="hd"><h2>⑤ 供應商簽名 / 意見</h2></div>
+    <div class="bd">
+      <div class="cm-grid">
+        <div class="f"><label>QC 意見</label><textarea id="cm_qc" rows="2" oninput="app.saveComments()"></textarea></div>
+        <div class="f"><label>供應商意見</label><textarea id="cm_supply" rows="2" oninput="app.saveComments()"></textarea></div>
+      </div>
+      <div class="sec-t" style="margin-top:12px">供應商簽名</div>
+      <div class="signwrap">
+        <canvas id="signCanvas" width="600" height="180"></canvas>
+        <button class="signclear" onclick="app.clearSign()">清除</button>
+      </div>
+      <div class="phhint">框內手寫（滑鼠或觸控），自動存本機</div>
+    </div>
+  </div>
+
+  <div class="footnote">
+    計分依反編譯演算法 frmMain.cs:5477 ｜ 疋等 平均≤10→A、≤33→B、>33→C，任一外觀不良/整疋取消/瑕疵All→強制C ｜ 損耗率=(平均−10)×0.3<br>
+    GU 軌：扣點按長度 7 段、疋等 平均GU≤73→A 否則 C（無 B）｜ 資料存於本機瀏覽器 IndexedDB，無需後端
+  </div>
+</div>
+
+<!-- 標準扣點 modal -->
+<div class="modal" id="sevModal">
+  <div class="mbox">
+    <h3 id="sevTitle">瑕疵扣點</h3>
+    <div class="sub">選擇此瑕疵的扣分（4-point 標準）</div>
+    <div class="sev">
+      <button class="sevbtn" onclick="app.pickSev('1')">1</button>
+      <button class="sevbtn" onclick="app.pickSev('2')">2</button>
+      <button class="sevbtn" onclick="app.pickSev('3')">3</button>
+      <button class="sevbtn" onclick="app.pickSev('4')">4</button>
+      <button class="sevbtn all" onclick="app.pickSev('All')">All<br>報廢</button>
+    </div>
+    <div class="note">All = 整疋報廢，該疋直接判 C｜按 Esc 取消</div>
+  </div>
+</div>
+
+<!-- GU 扣點 modal（7 段長度） -->
+<div class="modal" id="sevModalGU">
+  <div class="mbox">
+    <h3 id="sevTitleGU">瑕疵扣點 · GU</h3>
+    <div class="sub">依瑕疵長度選段（同時記標準分與 GU 分）</div>
+    <div class="sevgu" id="sevGuBtns"></div>
+    <div class="note">按 Esc 取消</div>
+  </div>
+</div>
+
+<!-- 瑕疵照片用（綁到單一瑕疵） -->
+<input type="file" accept="image/*" capture="environment" id="fDefectPhoto" style="display:none">
+
+<!-- 報告預覽（頁內覆蓋層，手機不被彈窗擋） -->
+<div class="report-ov" id="reportOverlay">
+  <div class="report-bar">
+    <button onclick="app.closeReport()">← 關閉</button>
+    <span class="rtitle">驗布報告</span>
+    <button class="primary" onclick="window.print()">列印 / 存 PDF</button>
+  </div>
+  <div id="reportBody"></div>
+</div>
+
+<!-- lightbox -->
+<div class="lb" id="lb">
+  <button class="lbbtn lbx" id="lbX">×</button>
+  <button class="lbbtn lbprev" id="lbPrev">‹</button>
+  <img id="lbImg" alt="瑕疵照">
+  <button class="lbbtn lbnext" id="lbNext">›</button>
+  <div class="lbidx" id="lbIdx"></div>
+</div>
+
+<script src="js/codes.js"></script>
+<script src="js/scoring.js"></script>
+<script src="js/model.js"></script>
+<script src="js/db.js"></script>
+<script src="js/photos.js"></script>
+<script src="js/signature.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/demo.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

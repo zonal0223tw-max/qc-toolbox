@@ -1,0 +1,15 @@
+{
+  "name": "染整水分回報",
+  "short_name": "水分回報",
+  "description": "染整工段水分儀調查 · 缸號/顏色/讀值/拍照 離線回報",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f3ede1",
+  "theme_color": "#bf5a2f",
+  "lang": "zh-Hant",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

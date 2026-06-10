@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>換片率疊層模擬 · 布疵 × 嘜架 · Cut-Loss Overlay（程序生成上衣 · 經向裁）</title>
+<!--
+═══════════════════════════════════════════════════════════════════════════
+  換片率疊層模擬 · 布疵 × 嘜架 — Cut-Loss Overlay Sim（變體 A · 程序生成上衣）
+  ─────────────────────────────────────────────────────────────────────────
+  ★ 靈魂：瑕疵「位置」記不到，本來就不該記 —— 它是要 seed 的變數。
+     所以換片率天生是「分布」不是單一值。總扣點(P)預測不了換片率，
+     拆法（尤其幾個 4 分死碼）+ 落點 才是。本工具把這件事疊出來給你看。
+
+  · 兩層分離（engine 零領域字串）：
+      Layer 1 布疵 = sampleDefects(P,mode) → {圓 / 死碼}，位置 seeded 隨機
+      Layer 2 嘜架 = 「程序生成上衣」嘜架（前身/後身/2 袖 大片 + 領/2 袖口 配件）
+                     S/M/XL/XXL 蜘蛛圖尺碼跑檔 → shelf-pack → 烤成版片 id-grid
+                     —— 引擎吃 grid 不認得「上衣」；換 marker 只換這份生成器
+      overlay() = 把布疵疊上「鋪滿整匹布的嘜架重複(=鋪布層)」→ 算毀片
+  · 規則（示範）：1/2/3 分 = 圓(直徑 3/4.5/7.5")；4 分 = 該碼整碼死(36"整幅帶)
+  · 拉布：每層前後各留端份(安全份量)，步距 = 嘜長 + 2×端份；端份區瑕疵打不到片
+  · 湧現：跑 N 次 Monte Carlo → 換片率 P10/P50/P90 分布；同 P 不同分佈跑對照表
+  · recombine：coffee-queue(makeRng/headless 跑/對照表) + 程序版片(vector→id-grid)
+  · 變體 A 美學：整齊可讀 — 乾淨曲線、尺碼成群（h 遞減排序自然分群）、
+     大片標尺碼字、留白整齊；偏重易讀。目標使用率 ≈ 62–70%。
+  慣例：seeded、黑體+_shared/font.js、?embed=1。無外部相依。
+═══════════════════════════════════════════════════════════════════════════
+-->
+<style>
+  :root{
+    --bg:#f1ece1;--panel:#fbf8f1;--ink:#2b2620;--muted:#9a8f7d;--line:#e3d9c7;
+    --terra:#bf5a2f;--terra2:#a64824;--teal:#3a8a86;--green:#5a9e58;--red:#d23b2a;--amber:#c98f3a;
+    --sans:"PingFang TC","Microsoft JhengHei","微軟正黑體","Microsoft YaHei","Noto Sans TC",-apple-system,system-ui,"Helvetica Neue",sans-serif;
+    --serif:"PingFang TC","Microsoft JhengHei","微軟正黑體","Microsoft YaHei","Noto Sans TC",-apple-system,system-ui,sans-serif;
+    --mono:ui-monospace,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;color:var(--ink);font-family:var(--sans);background:var(--bg);
+    background-image:radial-gradient(rgba(120,95,55,.05) 1px,transparent 1px);background-size:22px 22px;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1340px;margin:0 auto;padding:30px 24px 46px}
+  .brand{font:700 11px/1 var(--sans);letter-spacing:.22em;color:var(--terra);text-transform:uppercase}
+  .title{font:800 32px/1.05 var(--serif);margin:9px 0 6px}.title em{color:var(--terra);font-style:normal}
+  .sub{font:400 13px/1.5 var(--sans);color:var(--muted);max-width:640px;margin:0}.sub b{color:var(--ink)}
+
+  .app{display:grid;grid-template-columns:300px minmax(0,1fr);gap:18px;margin-top:22px}
+  @media(max-width:980px){.app{grid-template-columns:1fr}}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:16px;align-self:start;box-shadow:0 12px 30px rgba(80,60,30,.06)}
+  .ph{font:700 11px var(--sans);letter-spacing:.1em;display:flex;align-items:center;gap:7px;padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:12px}
+  .ph .d{width:7px;height:7px;border-radius:50%;background:var(--terra);box-shadow:0 0 0 3px rgba(191,90,47,.18)}
+  .grp{margin-bottom:14px}.grp:last-child{margin-bottom:0}
+  .gl{font:700 10px var(--sans);letter-spacing:.12em;color:var(--terra);text-transform:uppercase;margin-bottom:8px}
+  .derived{font:600 11px var(--mono);color:var(--muted);background:#f6efe0;border-radius:8px;padding:7px 9px;margin-top:6px;line-height:1.5}
+  .derived b{color:var(--teal)}
+
+  .ctl{margin-bottom:9px}
+  .ctl-row{display:flex;justify-content:space-between;font:600 11px var(--sans);margin-bottom:4px}
+  .ctl-row b{font:700 12px var(--mono);color:var(--terra)}
+  input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:4px;border-radius:3px;background:var(--line);outline:none;cursor:pointer}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:15px;height:15px;border-radius:50%;background:var(--terra);border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+  input[type=range]::-moz-range-thumb{width:15px;height:15px;border-radius:50%;background:var(--terra);border:2px solid #fff}
+
+  .tbtns{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .btn{font:700 12px var(--sans);border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:9px;padding:9px 5px;cursor:pointer;transition:.13s;text-align:center}
+  .btn:hover{border-color:var(--terra)}.btn.on{background:var(--teal);color:#fff;border-color:var(--teal)}
+  .btn.wide{width:100%;grid-column:1/-1}.btn.terra{background:var(--terra);color:#fff;border-color:var(--terra)}.btn.terra:hover{background:var(--terra2)}
+  .seed{display:flex;gap:6px;align-items:center}
+  .seed input{flex:1;font:700 12px var(--mono);border:1px solid var(--line);border-radius:8px;padding:7px 8px;background:#fff;color:var(--ink);width:100%}
+  .dsteps{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .dsteps label{display:flex;align-items:center;justify-content:space-between;font:600 11px var(--sans);background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px 6px 4px 9px}
+  .dsteps input{width:48px;font:700 12px var(--mono);border:1px solid var(--line);border-radius:6px;padding:3px 4px;text-align:center;color:var(--terra)}
+
+  .stage{display:flex;flex-direction:column;gap:13px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:13px;box-shadow:0 12px 30px rgba(80,60,30,.06)}
+  .ch{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:9px}
+  .ch .t{font:700 13px var(--sans)}.ch .t em{color:var(--terra);font-style:normal}
+  .ch .m{font:600 11px var(--mono);color:var(--muted)}
+  .mini{width:100%;height:30px;display:block;border-radius:7px;background:#efe8d6;margin-bottom:9px}
+  .cv-wrap{position:relative;width:100%;aspect-ratio:24/7;border-radius:11px;overflow:hidden;background:#efe8d6}
+  canvas#clo{display:block;width:100%;height:100%}
+  .legend{display:flex;flex-wrap:wrap;gap:10px;margin-top:9px}
+  .legend span{display:flex;align-items:center;gap:5px;font:600 10px var(--sans);color:var(--muted)}
+  .legend i{width:11px;height:11px;border-radius:3px;border:1px solid rgba(0,0,0,.15)}
+  .legend i.dot{border-radius:50%}
+
+  .scrub{margin-top:11px;padding:10px 13px;background:#fbf7ee;border:1px solid var(--line);border-radius:11px}
+  .scrub-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+  .scrub-top .l{font:800 13px var(--mono);color:var(--terra)}.scrub-top .n{font:600 10px var(--sans);color:var(--teal)}
+
+  .insight{background:linear-gradient(180deg,#f3ead4,#fbf7ee);border:1px solid var(--line);border-left:3px solid var(--terra);border-radius:11px;padding:11px 14px;font:600 12.5px/1.55 var(--sans);color:var(--ink)}
+  .insight b{color:var(--terra2);font-weight:800}
+
+  .kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+  @media(max-width:680px){.kpis{grid-template-columns:repeat(2,1fr)}}
+  .kpi{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:11px 13px;box-shadow:0 8px 22px rgba(80,60,30,.05)}
+  .kpi .kt{font:600 10px var(--sans);color:var(--muted);margin-bottom:4px}
+  .kpi .kv{font:800 21px var(--mono);line-height:1}.kpi .kv small{font:600 10px var(--sans);color:var(--muted)}
+  .kpi.warn .kv{color:var(--red)}.kpi.ok .kv{color:var(--green)}
+
+  .dist{display:grid;grid-template-columns:150px minmax(0,1fr);gap:16px;align-items:center}
+  @media(max-width:680px){.dist{grid-template-columns:1fr}}
+  .pcts{display:flex;flex-direction:column;gap:7px}
+  .pct{display:flex;justify-content:space-between;font:600 11px var(--sans)}
+  .pct b{font:800 15px var(--mono)}.pct .p10{color:var(--green)}.pct .p50{color:var(--terra)}.pct .p90{color:var(--red)}
+  canvas#hist{width:100%;height:120px;display:block}
+
+  table.cmp{width:100%;border-collapse:collapse;font:600 12px var(--mono);margin-top:4px}
+  table.cmp th,table.cmp td{padding:8px 9px;text-align:right;border-bottom:1px solid var(--line)}
+  table.cmp th:first-child,table.cmp td:first-child{text-align:left;font-family:var(--sans)}
+  table.cmp thead th{font:700 10px var(--sans);color:var(--muted);letter-spacing:.04em;text-transform:uppercase}
+  table.cmp tbody tr:hover{background:#f6efe0}
+  table.cmp td.hi{color:var(--red);font-weight:800}table.cmp td.lo{color:var(--green);font-weight:800}
+  .cmp-empty{font:500 12px var(--sans);color:var(--muted);text-align:center;padding:20px;border:1px dashed var(--line);border-radius:10px}
+  .foot{font:500 10px/1.5 var(--sans);color:var(--muted);margin-top:9px}
+
+  body.embed .wrap{max-width:none;padding:0}
+  body.embed .brand,body.embed .title,body.embed .sub,body.embed .panel,body.embed .ch,body.embed .scrub,body.embed .insight,body.embed .kpis,body.embed .dist-card,body.embed .cmp-card,body.embed .mini,body.embed .legend{display:none}
+  body.embed .app{grid-template-columns:1fr;margin:0;gap:0}
+  body.embed .stage{gap:0}
+  body.embed .card{border:0;border-radius:0;box-shadow:none;padding:0;background:transparent}
+  body.embed .cv-wrap{border-radius:0;aspect-ratio:24/9}
+</style>
+<script src="../_shared/font.js"></script>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand">GENERATIVE LAB · 布疵 × 嘜架 疊層 · CUT-LOSS OVERLAY</div>
+  <h1 class="title">換片率<em>疊層</em>模擬</h1>
+  <p class="sub"><b>瑕疵層</b>（扣點→圓/死碼，位置 seeded 隨機）疊上<b>程序生成上衣嘜架</b>（前後身＋2 袖大片＋領＋2 袖口配件，S/M/XL/XXL 蜘蛛圖），毀片由模型湧現。<b>同樣總扣點，拆法不同 → 換片率天差地遠</b>；所以輸出是<b>分布</b>不是一個數。撥桿改模型重抽，跑 N 次出 P10/P50/P90，跑對照表看「總點數騙了你」。</p>
+
+  <div class="app">
+    <aside class="panel">
+      <div class="ph"><span class="d"></span>控制台 · 兩層分離</div>
+
+      <div class="grp">
+        <div class="gl">Layer 2 · 布料 + 嘜架</div>
+        <div class="ctl"><div class="ctl-row"><span>布長 / fabric</span><b id="v-fab">100 yd</b></div><input type="range" id="fab" min="20" max="200" step="2" value="100"></div>
+        <div class="ctl"><div class="ctl-row"><span>可裁幅寬 / cuttable</span><b id="v-wid">58 in</b></div><input type="range" id="wid" min="40" max="70" step="1" value="58"></div>
+        <div class="ctl"><div class="ctl-row"><span>嘜長 / marker</span><b id="v-mk">6.5 yd</b></div><input type="range" id="mk" min="6" max="7" step="0.5" value="6.5"></div>
+        <div class="ctl"><div class="ctl-row"><span>鋪布端份 / 每端</span><b id="v-end">0.2 in</b></div><input type="range" id="end" min="0" max="0.6" step="0.05" value="0.2"></div>
+        <div class="gl" style="margin-top:10px">款式 · STYLE</div>
+        <div class="derived" id="styleNote">款式 = <b>上衣</b>（S / M / XL / XXL 蜘蛛圖）</div>
+        <div class="derived" id="derived">—</div>
+      </div>
+
+      <div class="grp">
+        <div class="gl">Layer 1 · 布疵（驗報）</div>
+        <div class="tbtns" style="margin-bottom:6px"><button class="btn on wide" data-mode="detail">驗報明細（QC 實際輸入）</button></div>
+        <div id="detailBox">
+          <div class="ctl-row" style="margin-bottom:6px"><span>各點級件數 · Defects Points</span><b id="v-detP">P=28</b></div>
+          <div class="dsteps">
+            <label>1 分 ×<input type="number" id="c1" min="0" max="300" value="17"></label>
+            <label>2 分 ×<input type="number" id="c2" min="0" max="300" value="0"></label>
+            <label>3 分 ×<input type="number" id="c3" min="0" max="300" value="1"></label>
+            <label>4 分 ×<input type="number" id="c4" min="0" max="80" value="2"></label>
+          </div>
+        </div>
+        <div id="ptsBox" style="display:none">
+          <div class="ctl" style="margin-top:6px"><div class="ctl-row"><span>總扣點 / total pts P</span><b id="v-pts">32</b></div><input type="range" id="pts" min="4" max="120" step="1" value="32"></div>
+        </div>
+        <div class="gl" style="margin-top:10px">對照拆法 · 探索/對照用</div>
+        <div class="tbtns">
+          <button class="btn" data-mode="report">報告分佈</button>
+          <button class="btn" data-mode="random">隨機混合</button>
+          <button class="btn" data-mode="spots">全 1 分小點</button>
+          <button class="btn" data-mode="deadrows">全 4 分死碼</button>
+        </div>
+      </div>
+
+      <div class="grp">
+        <div class="gl">蒙地卡羅 · seeded</div>
+        <div class="ctl"><div class="ctl-row"><span>跑幾次 / N</span><b id="v-n">200</b></div><input type="range" id="n" min="50" max="1000" step="50" value="200"></div>
+        <div class="seed"><input id="seed" value="20260531"><button class="btn" id="reroll" style="flex:none;width:46px">🎲</button></div>
+      </div>
+
+      <div class="grp">
+        <div class="tbtns">
+          <button class="btn wide" id="resample">↻ 重抽一次（看疊層）</button>
+          <button class="btn terra wide" id="runMC">▶ 跑 N 次 → 換片率分布</button>
+          <button class="btn wide" id="runCmp">⊞ 跑對照表（同 P 不同拆法）</button>
+        </div>
+      </div>
+    </aside>
+
+    <section class="stage">
+      <div class="card">
+        <div class="ch"><span class="t">疊層視圖 · <em>第 N 層 · 程序生成上衣</em></span><span class="m" id="cvmeta">—</span></div>
+        <canvas id="mini" class="mini"></canvas>
+        <div class="cv-wrap"><canvas id="clo"></canvas></div>
+        <div class="legend">
+          <span><i style="background:#d8c8e8"></i>版片（各色 = 尺碼 S/M/XL/XXL）</span>
+          <span><i class="dot" style="background:#2a2018"></i>圓（1/2/3 分瑕疵）</span>
+          <span><i style="background:rgba(40,30,20,.35)"></i>死碼（4 分整碼）</span>
+          <span><i style="background:#d23b2a"></i>毀片</span>
+        </div>
+        <div class="scrub">
+          <div class="scrub-top"><span class="l" id="scrubLab">層 1 / 16</span><span class="n">⟲ 拖曳看整匹布每一層（同一次抽樣）</span></div>
+          <input type="range" id="scrub" min="0" max="15" step="1" value="0">
+        </div>
+      </div>
+
+      <div class="insight" id="insight">按「重抽一次」看一次疊層；按「跑 N 次」把位置不確定性掃成換片率分布。</div>
+
+      <div class="kpis" id="kpis"></div>
+
+      <div class="card dist-card">
+        <div class="ch"><span class="t">換片率分布 · <em>跑 N 次湧現</em></span><span class="m" id="distMeta">尚未跑</span></div>
+        <div class="dist">
+          <div class="pcts">
+            <div class="pct"><span>P10（樂觀）</span><b class="p10" id="dp10">—</b></div>
+            <div class="pct"><span>P50（中位）</span><b class="p50" id="dp50">—</b></div>
+            <div class="pct"><span>P90（保守）</span><b class="p90" id="dp90">—</b></div>
+            <div class="pct"><span>平均 / mean</span><b id="dmean">—</b></div>
+          </div>
+          <canvas id="hist"></canvas>
+        </div>
+        <div class="foot">換片率 = 毀片數 ÷ 總片數。同樣總扣點 P，每次跑出的數不同 —— 因為瑕疵落點隨機。這條分布就是「位置記不到」誠實的代價，比一個固定數字真實。</div>
+      </div>
+
+      <div class="card cmp-card">
+        <div class="ch"><span class="t">對照表 · <em>同 P 同 seed，只換拆法</em></span><span class="m">揭穿：總點數預測不了換片率</span></div>
+        <div id="cmpOut"><div class="cmp-empty">按「跑對照表」：同樣 P 點，分成「全小點 / 報告分佈 / 隨機 / 全死碼」各跑一輪，並排比換片率與補布。</div></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+(()=>{ 'use strict';
+const $=s=>document.querySelector(s), TAU=Math.PI*2, IN_PER_YD=36;
+function makeRng(seed){let s=(seed>>>0)||1;return()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};}
+
+/* ══════════════════════════════════════════════════════════════════
+   ENGINE — domain-agnostic 疊層損失模擬（吃 id-grid，零「上衣」字串）
+   ══════════════════════════════════════════════════════════════════ */
+/* Layer 1：總扣點 P → 一串瑕疵 {kind, x(沿全匹布長 in), y(沿幅 in)} */
+const SPOT_DIA={1:3,2:4.5,3:7.5}, DEAD_IN=IN_PER_YD;       // 1/2/3=圓直徑(in)；4=該碼整碼死(36in)
+function drawClass(mode,rng){
+  if(mode==='spots')return 1; if(mode==='deadrows')return 4;
+  const r=rng();
+  if(mode==='report') return r<0.80?1:r<0.90?2:r<0.94?3:4; // 仿驗報：大量 1 分、少量 4 分+破洞
+  return r<0.55?1:r<0.78?2:r<0.90?3:4;                      // random
+}
+function sampleDefects(P,mode,rng,fabIn,widIn){
+  const out=[];let pts=0,guard=0;
+  while(pts<P && guard++<8000){
+    let c=drawClass(mode,rng); if(pts+c>P){c=P-pts;if(c<1)break;}
+    pts+=c; const x=rng()*fabIn, y=rng()*widIn;
+    if(c>=4) out.push({cls:4,kind:'deadrow',x,y,size:DEAD_IN});
+    else     out.push({cls:c,kind:'spot',x,y,size:SPOT_DIA[c]});
+  }
+  return out;
+}
+
+/* 疊層：瑕疵疊上「鋪滿整匹布的鋪布層」→ 毀片 key 集合 "層:片id"
+   dims = {mkLen, wid, endAllow, plyLen, fabIn}；步距=plyLen，嘜在層內偏移 endAllow */
+function overlay(defects,M,nRep,dims){
+  const killed=new Set(), {gridL,gridW,cells}=M, {mkLen,wid,endAllow,plyLen}=dims;
+  const cLpI=gridL/mkLen, cWpI=gridW/wid;                   // cells / inch
+  for(const d of defects){
+    if(d.kind==='spot'){
+      const r=d.size/2, repLo=Math.max(0,Math.floor((d.x-r)/plyLen)), repHi=Math.min(nRep-1,Math.floor((d.x+r)/plyLen));
+      for(let rep=repLo;rep<=repHi;rep++){
+        const lx=d.x-rep*plyLen-endAllow;                  // 嘜長內位置(in)，落端份區→cell 超界自然打不到
+        const cl0=Math.max(0,Math.floor((lx-r)*cLpI)), cl1=Math.min(gridL-1,Math.ceil((lx+r)*cLpI));
+        const cw0=Math.max(0,Math.floor((d.y-r)*cWpI)), cw1=Math.min(gridW-1,Math.ceil((d.y+r)*cWpI));
+        for(let cl=cl0;cl<=cl1;cl++)for(let cw=cw0;cw<=cw1;cw++){
+          const id=cells[cl*gridW+cw]; if(!id)continue;
+          const ddx=(cl+0.5)/cLpI-lx, ddy=(cw+0.5)/cWpI-d.y;
+          if(ddx*ddx+ddy*ddy<=r*r) killed.add(rep+':'+id);
+        }
+      }
+    }else{                                                 // 死碼：全幅 36in 帶
+      const a=d.x,b=d.x+DEAD_IN, repLo=Math.max(0,Math.floor(a/plyLen)), repHi=Math.min(nRep-1,Math.floor(b/plyLen));
+      for(let rep=repLo;rep<=repHi;rep++){
+        const la=a-rep*plyLen-endAllow, lb=b-rep*plyLen-endAllow;
+        const cl0=Math.max(0,Math.floor(la*cLpI)), cl1=Math.min(gridL-1,Math.ceil(lb*cLpI));
+        for(let cl=cl0;cl<=cl1;cl++)for(let cw=0;cw<gridW;cw++){const id=cells[cl*gridW+cw]; if(id) killed.add(rep+':'+id);}
+      }
+    }
+  }
+  return killed;
+}
+function lossOf(killed,M,nRep){
+  const totN=nRep*M.n, totA=nRep*M.totArea; let killA=0;
+  for(const key of killed){const id=+key.slice(key.indexOf(':')+1); killA+=M.area[id];}
+  return {killN:killed.size,totN,pieceLoss:totN?killed.size/totN*100:0,areaLoss:totA?killA/totA*100:0};
+}
+function monteCarlo(P,mode,seed,N,M,nRep,dims){
+  const rng=makeRng(seed),pl=[],al=[];
+  for(let i=0;i<N;i++){const ds=(mode==='detail')?sampleFromCounts(P,rng,dims.fabIn,dims.wid):sampleDefects(P,mode,rng,dims.fabIn,dims.wid), L=lossOf(overlay(ds,M,nRep,dims),M,nRep); pl.push(L.pieceLoss);al.push(L.areaLoss);}
+  pl.sort((a,b)=>a-b);al.sort((a,b)=>a-b);
+  const q=(arr,p)=>arr[Math.min(arr.length-1,Math.floor(p*arr.length))], mean=a=>a.reduce((s,v)=>s+v,0)/a.length;
+  return {p10:q(pl,.1),p50:q(pl,.5),p90:q(pl,.9),mean:mean(pl),a50:q(al,.5),samples:pl};
+}
+const CMP_MODES=[{k:'spots',lab:'全 1 分小點'},{k:'report',lab:'報告分佈'},{k:'random',lab:'隨機混合'},{k:'deadrows',lab:'全 4 分死碼'}];
+function modeLab(m){return ({detail:'驗報明細',report:'報告分佈',random:'隨機混合',spots:'全 1 分小點',deadrows:'全 4 分死碼'})[m];}
+/* QC 驗報明細：拆法已知(各點級件數)，只 seed 落點 → 分布只來自位置不確定 */
+function sampleFromCounts(c,rng,fabIn,widIn){
+  const out=[], push=(cls,kind,size)=>out.push({cls,kind,x:rng()*fabIn,y:rng()*widIn,size});
+  for(let i=0;i<(c[1]||0);i++)push(1,'spot',SPOT_DIA[1]);
+  for(let i=0;i<(c[2]||0);i++)push(2,'spot',SPOT_DIA[2]);
+  for(let i=0;i<(c[3]||0);i++)push(3,'spot',SPOT_DIA[3]);
+  for(let i=0;i<(c[4]||0);i++)push(4,'deadrow',DEAD_IN);
+  return out;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   LAYER 2 — 程序生成「上衣」嘜架（vector 版片 → 烤 id-grid）
+   引擎只認 id-grid；以下這整段就是「換 marker」要動的全部。
+   一件上衣 = 前身 + 後身 + 2 袖（大片）+ 領 + 2 袖口（配件）。
+   S/M/XL/XXL 蜘蛛圖尺碼跑檔：尺碼級距 factor + pastel 色。
+   ══════════════════════════════════════════════════════════════════ */
+const SIZES=[{k:'S',f:0.90,c:'#cfe0ef'},{k:'M',f:1.00,c:'#d8c8e8'},{k:'XL',f:1.10,c:'#e8d6b8'},{k:'XXL',f:1.20,c:'#e8cfc8'}];
+
+/* roundRect helper（袖口用；老瀏覽器無 ctx.roundRect 時 fallback） */
+function roundRect(g,x,y,w,h,r){
+  r=Math.min(r,w/2,h/2);
+  g.moveTo(x+r,y);
+  g.lineTo(x+w-r,y); g.quadraticCurveTo(x+w,y,x+w,y+r);
+  g.lineTo(x+w,y+h-r); g.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+  g.lineTo(x+r,y+h); g.quadraticCurveTo(x,y+h,x,y+h-r);
+  g.lineTo(x,y+r); g.quadraticCurveTo(x,y,x+r,y);
+  g.closePath();
+}
+
+/* 每個 tracer：g.beginPath() 後用 lineTo/quadraticCurveTo 畫「衣片輪廓」（非矩形）。
+   x,y = bbox 左上；canvas 座標（X 沿嘜長、Y 沿幅寬）。VARIANT A：曲線乾淨、好讀。 */
+const TOP_PIECES=[
+  // 前身：肩在上、前領窩較深（~0.18h dip）、上側凹進的袖襱到腋下(~0.34h)、直側縫到下襬(~0.97h)、平襬
+  {t:'前身', w:22, h:27, big:true, trace(g,x,y,w,h){
+    const cx=x+w/2, neck=w*0.30, sh=h*0.05;
+    g.beginPath();
+    g.moveTo(x, y+sh);                                   // 左肩端
+    g.lineTo(cx-neck/2, y+sh*0.7);                        // 肩斜到領口左
+    g.quadraticCurveTo(cx, y+h*0.18, cx+neck/2, y+sh*0.7);// 前領窩（深 dip ~0.18h）
+    g.lineTo(x+w, y+sh);                                  // 右肩端
+    g.quadraticCurveTo(x+w-w*0.04, y+h*0.20, x+w, y+h*0.34);// 右袖襱（凹進）到腋下
+    g.lineTo(x+w, y+h*0.97);                              // 右側縫直下
+    g.lineTo(x, y+h*0.97);                                // 平襬
+    g.lineTo(x, y+h*0.34);                                // 左側縫
+    g.quadraticCurveTo(x+w*0.04, y+h*0.20, x, y+sh);      // 左袖襱（凹進）回肩
+    g.closePath();
+  }},
+  // 後身：同型，但領口淺（~0.08h dip）
+  {t:'後身', w:22, h:27, big:true, trace(g,x,y,w,h){
+    const cx=x+w/2, neck=w*0.30, sh=h*0.05;
+    g.beginPath();
+    g.moveTo(x, y+sh);
+    g.lineTo(cx-neck/2, y+sh*0.7);
+    g.quadraticCurveTo(cx, y+h*0.08, cx+neck/2, y+sh*0.7);// 後領窩（淺 dip ~0.08h）
+    g.lineTo(x+w, y+sh);
+    g.quadraticCurveTo(x+w-w*0.04, y+h*0.20, x+w, y+h*0.34);
+    g.lineTo(x+w, y+h*0.97);
+    g.lineTo(x, y+h*0.97);
+    g.lineTo(x, y+h*0.34);
+    g.quadraticCurveTo(x+w*0.04, y+h*0.20, x, y+sh);
+    g.closePath();
+  }},
+  // 袖 ×2：上緣凸起的袖山（兩段 quadratic 在 y≈0 附近起峰），向下收窄到較窄的袖口邊
+  {t:'袖', w:16, h:18, big:true, trace(g,x,y,w,h){
+    const cx=x+w/2, taper=w*0.16, capDrop=h*0.10;
+    g.beginPath();
+    g.moveTo(x, y+capDrop);                               // 左肩接縫端
+    g.quadraticCurveTo(x+w*0.25, y, cx, y+h*0.02);        // 袖山左半（凸）
+    g.quadraticCurveTo(x+w*0.75, y, x+w, y+capDrop);      // 袖山右半（凸）
+    g.lineTo(x+w-taper, y+h*0.97);                        // 右側收窄到袖口
+    g.lineTo(x+taper,  y+h*0.97);                         // 袖口邊（窄）
+    g.lineTo(x, y+capDrop);                               // 左側收窄回袖山
+    g.closePath();
+  }},
+  // 領：長而淺的香蕉/弧形條
+  {t:'領', w:17, h:4, big:false, trace(g,x,y,w,h){
+    g.beginPath();
+    g.moveTo(x, y+h*0.55);
+    g.quadraticCurveTo(x+w/2, y-h*0.35, x+w, y+h*0.55);   // 上緣外弧
+    g.lineTo(x+w, y+h*0.95);
+    g.quadraticCurveTo(x+w/2, y+h*0.50, x, y+h*0.95);     // 下緣內弧
+    g.closePath();
+  }},
+  // 袖口 ×2：圓角矩形
+  {t:'袖口', w:9, h:4, big:false, trace(g,x,y,w,h){
+    g.beginPath();
+    roundRect(g,x,y,w,h,Math.min(h*0.45,1.4));
+  }},
+];
+/* 各 piece 的件數（袖、袖口各 2 件） */
+const PIECE_QTY={'前身':1,'後身':1,'袖':2,'領':1,'袖口':2};
+const UTIL_YARD=0.72; // 估補布碼用的有效利用率
+
+/* genTop：~30 件尺碼跑檔（每 SIZES × 每件型 × 件數）→ h 遞減排序 →
+   沿幅寬(Y) 疊放、滿就換欄(X)，shelf/column-pack 進 wid×mkLen 的條。
+   VARIANT A：較整齊的間距(pad=0.6)，h 遞減自然把大身體成群。 */
+function genTop(wid, mkLen, pad){
+  // 一套尺碼跑檔：S/M/XL/XXL 各一件的全部版片（欄內 h 遞減較整齊）
+  function sizeRun(){
+    const set=[];
+    for(const s of SIZES) for(const base of TOP_PIECES){
+      const qty=PIECE_QTY[base.t]||1;
+      for(let q=0;q<qty;q++) set.push({t:base.t,size:s.k,color:s.c,big:base.big,trace:base.trace, w:base.w*s.f, h:base.h*s.f});
+    }
+    set.sort((a,b)=>b.h-a.h);
+    return set;
+  }
+  // 一套套鋪，鋪滿鎖定嘜長即停（保持每套尺碼完整、不只塞大片→小片/小碼不會被擠掉）
+  const placed=[]; let colX=0, cy=0, colW=0, id=1, colIdx=0, run=0, full=false;
+  while(!full && run++<30){
+    for(const it of sizeRun()){
+      const gx=it.h, gy=it.w;                           // 衣長 gx 沿 X(經向)、胸寬 gy 沿 Y(幅寬/緯向)
+      if(cy+gy>wid){ colX+=colW+pad; cy=0; colW=0; colIdx++; }
+      if(colX+gx>mkLen){ full=true; break; }            // 嘜長鋪滿
+      placed.push({id:id++,t:it.t,size:it.size,color:it.color,big:it.big,trace:it.trace,
+                   x:colX,y:cy,w:it.w,h:it.h, flip:(colIdx%2===1)}); // 經向雙向：奇欄 180° 翻
+      cy+=gy+pad; if(gx>colW) colW=gx;
+    }
+  }
+  return placed;
+}
+
+/* bakeGrid：逐片光柵化（避免顏色撞色），把 vector 版片烤成 id-grid。
+   gridW=80（沿幅寬）；gridL=round(80*mkLen/wid)（沿嘜長，等比）。 */
+function bakeGrid(placed, wid, mkLen){
+  const gridW=80, gridL=Math.round(80*mkLen/wid);
+  const cells=new Int16Array(gridL*gridW);
+  const cpiL=gridL/mkLen, cpiW=gridW/wid;               // cells / inch（各軸）
+  // offscreen：x=length(gridL), y=width(gridW)
+  const oc=document.createElement('canvas'); oc.width=gridL; oc.height=gridW;
+  const tg=oc.getContext('2d', {willReadFrequently:true});
+  for(const pc of placed){
+    tg.clearRect(0,0,gridL,gridW);
+    tg.fillStyle='#000';
+    if(pc.flip) tg.setTransform(0, cpiW, -cpiL, 0, (pc.x+pc.h)*cpiL, pc.y*cpiW); // 經向 180° 翻
+    else        tg.setTransform(0, cpiW,  cpiL, 0,  pc.x*cpiL,        pc.y*cpiW); // 轉置：衣長→X(經向)、胸寬→Y(幅寬)
+    pc.trace(tg, 0,0, pc.w, pc.h);
+    tg.fill();
+    tg.setTransform(1,0,0,1,0,0);
+    const dat=tg.getImageData(0,0,gridL,gridW).data;
+    let cnt=0;
+    for(let cl=0;cl<gridL;cl++)for(let cw=0;cw<gridW;cw++){
+      const imgIndex=(cw*gridL+cl)*4;                   // 像素 (cl,cw)
+      if(dat[imgIndex+3]>180){ cells[cl*gridW+cw]=pc.id; cnt++; }
+    }
+    // 用量(碼)：pieceArea_sqin / (wid*util) / 36；補布率以 lossOf 的 areaLoss% 為準
+    const pieceArea=cnt/(cpiL*cpiW);
+    pc.cellCount=cnt;
+    pc.areaSqin=pieceArea;
+    pc.yards=pieceArea/(wid*UTIL_YARD)/IN_PER_YD;
+  }
+  const area=new Float64Array(placed.length+1);
+  for(let i=0;i<cells.length;i++) area[cells[i]]++;
+  let totArea=0; for(let i=1;i<=placed.length;i++) totArea+=area[i];
+  return {gridL,gridW,n:placed.length,cells,area,totArea,placed};
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   STATE
+   ══════════════════════════════════════════════════════════════════ */
+const st={fab:100,wid:58,mkYd:6.5,P:32,mode:'detail',counts:{1:17,2:0,3:1,4:2},N:200,seed:20260531,endAllow:0.2,
+          M:null,nRep:0,curDefects:[],curKilled:new Set(),scrub:0};
+function dims(){const mkLen=st.mkYd*IN_PER_YD;return {mkLen,wid:st.wid,endAllow:st.endAllow,plyLen:mkLen+2*st.endAllow,fabIn:st.fab*IN_PER_YD};}
+function curP(){return st.mode==='detail'?(1*(st.counts[1]||0)+2*(st.counts[2]||0)+3*(st.counts[3]||0)+4*(st.counts[4]||0)):st.P;}
+function curArg(){return st.mode==='detail'?st.counts:st.P;}  // monteCarlo 第一參數：明細給 counts、其餘給 P
+
+function rebuild(){
+  const d=dims();
+  st.M=bakeGrid(genTop(st.wid, d.mkLen, 0.35), st.wid, d.mkLen);
+  st.nRep=Math.max(1,Math.floor(d.fabIn/d.plyLen));
+  const sc=$('#scrub');sc.max=st.nRep-1;if(st.scrub>st.nRep-1)st.scrub=0;sc.value=st.scrub;
+  const totN=st.nRep*st.M.n, endLoss=st.nRep*2*st.endAllow;
+  const util=(st.M.totArea/(st.M.gridL*st.M.gridW)*100);
+  $('#derived').innerHTML=`款式 <b>上衣</b> · 鋪布 <b>${st.nRep}</b> 層 · 嘜內 <b>${st.M.n}</b> 版片<br>使用率(實繪) ≈ <b>${util.toFixed(1)}%</b> · 全匹 <b>${totN}</b> 片 · 端份損耗 <b>${endLoss.toFixed(1)}"</b>`;
+}
+function resample(){
+  const d=dims(), rng=makeRng((st.seed^(curP()*2654435761>>>0)^(st.mode.length*97))>>>0);
+  st.curDefects = st.mode==='detail' ? sampleFromCounts(st.counts,rng,d.fabIn,d.wid) : sampleDefects(st.P,st.mode,rng,d.fabIn,d.wid);
+  st.curKilled=overlay(st.curDefects,st.M,st.nRep,d);
+  paintKPI();render();
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   RENDER — 直接畫 vector 衣片（毀片重染紅）+ 瑕疵 + 全匹縮覽
+   ══════════════════════════════════════════════════════════════════ */
+const cv=$('#clo'),g=cv.getContext('2d');let CW=900,CH=263,DPR=Math.min(2,window.devicePixelRatio||1);
+const mini=$('#mini'),gm=mini.getContext('2d');
+function resize(){const w=cv.parentElement;CW=w.clientWidth;CH=w.clientHeight;cv.width=CW*DPR;cv.height=CH*DPR;g.setTransform(DPR,0,0,DPR,0,0);
+  mini.width=mini.clientWidth*DPR;mini.height=mini.clientHeight*DPR;gm.setTransform(DPR,0,0,DPR,0,0);render();}
+window.addEventListener('resize',resize);
+const FAM=()=>getComputedStyle(document.body).fontFamily;
+
+function render(){
+  const M=st.M; if(!M)return; const d=dims(), rep=st.scrub;
+  // 本層毀片 id
+  const killSet=new Set(); for(const k of st.curKilled){const i=k.indexOf(':'); if(+k.slice(0,i)===rep) killSet.add(+k.slice(i+1));}
+  g.clearRect(0,0,CW,CH);
+  // 背景（布面）
+  g.fillStyle='#f3eadd'; g.fillRect(0,0,CW,CH);
+  const sx=CW/d.mkLen, sy=CH/d.wid;
+  // 逐片畫 vector 衣片
+  g.lineJoin='round';
+  for(const pc of M.placed){
+    const killed=killSet.has(pc.id);
+    g.save();
+    if(pc.flip) g.transform(0, sy, -sx, 0, (pc.x+pc.h)*sx, pc.y*sy); // 經向 180° 翻
+    else        g.transform(0, sy,  sx, 0,  pc.x*sx,        pc.y*sy); // 轉置：衣長→X(經向)、胸寬→Y(幅寬)
+    pc.trace(g, 0,0, pc.w, pc.h);
+    g.fillStyle = killed ? 'rgba(210,59,42,.88)' : pc.color;
+    g.fill();
+    g.lineWidth = (killed ? 1.6 : 1)/((sx+sy)/2);        // 抵銷轉置縮放，維持視覺線寬
+    g.strokeStyle = killed ? '#a01d10' : 'rgba(120,95,55,.45)';
+    g.stroke();
+    g.restore();
+    // 大片夠大就標尺碼字（螢幕上 X 向=衣長 pc.h、Y 向=胸寬 pc.w）
+    if(pc.big){
+      const pwX=pc.h*sx, pwY=pc.w*sy;
+      if(pwX>26 && pwY>26){
+        g.fillStyle = killed ? '#fff' : 'rgba(43,38,32,.62)';
+        g.font='700 '+Math.max(9,Math.min(15,pwY*0.3)).toFixed(0)+'px '+FAM();
+        g.textAlign='center'; g.textBaseline='middle';
+        g.fillText(pc.size, (pc.x+pc.h/2)*sx, (pc.y+pc.w/2)*sy);
+      }
+    }
+  }
+  g.textBaseline='alphabetic';
+  // 本層瑕疵
+  for(const dd of st.curDefects){
+    if(dd.kind==='spot'){const r=dd.size/2,lo=Math.floor((dd.x-r)/d.plyLen),hi=Math.floor((dd.x+r)/d.plyLen);if(rep<lo||rep>hi)continue;
+      const lx=(dd.x-rep*d.plyLen-d.endAllow)*sx,ly=dd.y*sy,rr=Math.max(2.5,r*sx);
+      g.beginPath();g.arc(lx,ly,rr,0,TAU);g.fillStyle='rgba(30,22,14,.30)';g.fill();g.lineWidth=1.6;g.strokeStyle='#161009';g.stroke();
+    }else{const a=dd.x,b=dd.x+dd.size,lo=Math.floor(a/d.plyLen),hi=Math.floor(b/d.plyLen);if(rep<lo||rep>hi)continue;
+      const la=Math.max(0,(a-rep*d.plyLen-d.endAllow))*sx,lb=Math.min(d.mkLen,(b-rep*d.plyLen-d.endAllow))*sx;
+      g.fillStyle='rgba(30,22,14,.22)';g.fillRect(la,0,lb-la,CH);
+      g.fillStyle='#161009';g.font='700 11px '+FAM();g.textAlign='center';g.fillText('死碼',(la+lb)/2,13);
+    }
+  }
+  // 全匹縮覽：每層一格依毀片數上色 + 高亮目前層
+  const mw=mini.clientWidth,mh=mini.clientHeight,gw=mw/st.nRep, perRep={};
+  for(const k of st.curKilled){const r=+k.slice(0,k.indexOf(':'));perRep[r]=(perRep[r]||0)+1;}
+  const maxK=Math.max(1,...Object.values(perRep)); gm.clearRect(0,0,mw,mh);
+  for(let r=0;r<st.nRep;r++){const v=(perRep[r]||0)/maxK;
+    gm.fillStyle=v===0?'#e6dcc6':`rgba(210,59,42,${(0.22+v*0.65).toFixed(2)})`;gm.fillRect(r*gw+0.5,0,gw-1,mh);
+    if(r===rep){gm.lineWidth=2;gm.strokeStyle='#2b2620';gm.strokeRect(r*gw+1,1,gw-2,mh-2);}}
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   KPI / 分布 / 對照表
+   ══════════════════════════════════════════════════════════════════ */
+function paintKPI(){
+  const Lc=lossOf(st.curKilled,st.M,st.nRep);
+  const nSpot=st.curDefects.filter(d=>d.kind==='spot').length, nDead=st.curDefects.filter(d=>d.kind==='deadrow').length;
+  $('#kpis').innerHTML=[
+    ['本次換片率',Lc.pieceLoss.toFixed(1),'%',Lc.pieceLoss>20?'warn':Lc.pieceLoss<6?'ok':''],
+    ['毀片 / 總片',Lc.killN+' / '+Lc.totN,'',''],
+    ['本次補布率',Lc.areaLoss.toFixed(1),'%',Lc.areaLoss>20?'warn':''],
+    ['這次抽樣',nSpot+'圓 · '+nDead+'死碼','',''],
+    ['總扣點 P',curP(),'分',''],
+  ].map(([t,v,u,c])=>`<div class="kpi ${c}"><div class="kt">${t}</div><div class="kv">${v}<small> ${u}</small></div></div>`).join('');
+  let n=0;for(const k of st.curKilled)if(+k.slice(0,k.indexOf(':'))===st.scrub)n++;
+  $('#cvmeta').textContent='層 '+(st.scrub+1)+'：毀 '+n+' 片';
+  $('#scrubLab').textContent='層 '+(st.scrub+1)+' / '+st.nRep;
+}
+const hc=$('#hist'),gh=hc.getContext('2d');
+function drawHist(R){
+  const w=hc.clientWidth,h=hc.clientHeight;hc.width=w*DPR;hc.height=h*DPR;gh.setTransform(DPR,0,0,DPR,0,0);gh.clearRect(0,0,w,h);
+  const s=R.samples,lo=s[0],hi=s[s.length-1],span=Math.max(0.1,hi-lo),B=24,bins=new Array(B).fill(0);
+  for(const v of s)bins[Math.min(B-1,Math.floor((v-lo)/span*B))]++;
+  const mx=Math.max(...bins),bw=w/B;
+  for(let i=0;i<B;i++){const bh=(bins[i]/mx)*(h-18);gh.fillStyle='rgba(191,90,47,.45)';gh.fillRect(i*bw+1,h-18-bh,bw-2,bh);}
+  const mark=(val,col,lab)=>{const xx=(val-lo)/span*w;gh.strokeStyle=col;gh.lineWidth=2;gh.beginPath();gh.moveTo(xx,0);gh.lineTo(xx,h-18);gh.stroke();gh.fillStyle=col;gh.font='700 9px '+FAM();gh.textAlign='center';gh.fillText(lab,xx,h-6);};
+  mark(R.p10,'#5a9e58','P10');mark(R.p50,'#bf5a2f','P50');mark(R.p90,'#d23b2a','P90');
+}
+function runMC(){
+  const R=monteCarlo(curArg(),st.mode,st.seed,st.N,st.M,st.nRep,dims());
+  $('#dp10').textContent=R.p10.toFixed(1)+'%';$('#dp50').textContent=R.p50.toFixed(1)+'%';$('#dp90').textContent=R.p90.toFixed(1)+'%';$('#dmean').textContent=R.mean.toFixed(1)+'%';
+  $('#distMeta').textContent=st.N+' 次 · seed '+st.seed+' · 「'+modeLab(st.mode)+'」';drawHist(R);
+  const spread=R.p90-R.p10;
+  $('#insight').innerHTML= st.mode==='detail'
+    ? `你的<b>驗報明細</b>（P=${curP()}）：換片率中位 <b>${R.p50.toFixed(1)}%</b>，P10–P90 <b>${R.p10.toFixed(1)}–${R.p90.toFixed(1)}%</b>（跨 ${spread.toFixed(1)} 點）。<b>拆法是驗報給的、已知 → 這條分布只來自瑕疵落點的不確定</b>，比一個固定 Loss Rate 數字誠實。按「跑對照表」看同樣 ${curP()} 點換不同拆法差多少。`
+    : `「${modeLab(st.mode)}」P=${st.P}：換片率中位 <b>${R.p50.toFixed(1)}%</b>，但 P10–P90 落在 <b>${R.p10.toFixed(1)}–${R.p90.toFixed(1)}%</b>（跨 ${spread.toFixed(1)} 個百分點）。<b>同一份布、同樣扣點，光是落點不同就差這麼多</b> —— 這就是為什麼一個固定的 Loss Rate 數字會騙人。按「跑對照表」看拆法的影響更大。`;
+  return R;
+}
+function runCmp(){
+  const d=dims(), P=curP();
+  const rows=CMP_MODES.map(m=>({lab:m.lab,R:monteCarlo(P,m.k,st.seed,st.N,st.M,st.nRep,d)}));
+  if(st.mode==='detail') rows.unshift({lab:'你的驗報明細',me:true,R:monteCarlo(st.counts,'detail',st.seed,st.N,st.M,st.nRep,d)});
+  const ploss=rows.map(r=>r.R.p50),maxP=Math.max(...ploss),minP=Math.min(...ploss);
+  $('#cmpOut').innerHTML=`<table class="cmp"><thead><tr><th>拆法（同 P=${P}）</th><th>換片率 P50</th><th>P10–P90</th><th>補布率 P50</th></tr></thead><tbody>`+
+    rows.map(r=>`<tr${r.me?' style="background:#f3e6cf"':''}><td>${r.me?'▸ ':''}${r.lab}</td><td class="${r.R.p50===maxP?'hi':r.R.p50===minP?'lo':''}">${r.R.p50.toFixed(1)}%</td><td>${r.R.p10.toFixed(1)}–${r.R.p90.toFixed(1)}%</td><td>${r.R.a50.toFixed(1)}%</td></tr>`).join('')+
+    `</tbody></table><div class="foot">★ 全部 P=${P} 分、同 seed、各跑 ${st.N} 次。紅＝最慘、綠＝最輕。<b>同樣總點數，「全死碼」往往是「全小點」的數倍</b> —— 總扣點決定不了換片率，是<b>幾個 4 分 + 落點</b>在決定。${st.mode==='detail'?'你的驗報明細(▸)落在這區間哪裡，一眼可見。':'你驗報那欄固定 Loss Rate 把這個全藏起來了。'}</div>`;
+  const hi=rows.reduce((a,b)=>a.R.p50>b.R.p50?a:b), lo=rows.reduce((a,b)=>a.R.p50<b.R.p50?a:b), ratio=lo.R.p50>0.05?(hi.R.p50/lo.R.p50):0;
+  $('#insight').innerHTML=`對照表出爐：同樣 <b>P=${P}</b> 分，「${hi.lab}」換片率 <b>${hi.R.p50.toFixed(1)}%</b> vs「${lo.lab}」<b>${lo.R.p50.toFixed(1)}%</b>${ratio>=1.5?`，差 <b>${ratio.toFixed(1)} 倍</b>`:''}。<b>總點數一樣，結果天差地遠</b> —— 換片率主因是拆法（死碼多寡）跟落點，不是總分。`;
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   CONTROLS
+   ══════════════════════════════════════════════════════════════════ */
+const bindR=(id,key,fmt,unit)=>{$(id).addEventListener('input',e=>{st[key]=parseFloat(e.target.value);$(fmt).textContent=e.target.value+(unit||'');rebuild();resample();});};
+bindR('#fab','fab','#v-fab',' yd');bindR('#wid','wid','#v-wid',' in');bindR('#mk','mkYd','#v-mk',' yd');bindR('#end','endAllow','#v-end',' in');
+$('#pts').addEventListener('input',e=>{st.P=parseInt(e.target.value);$('#v-pts').textContent=st.P;resample();});
+['c1','c2','c3','c4'].forEach((id,i)=>{const k=i+1,el=$('#'+id);if(el)el.addEventListener('input',e=>{st.counts[k]=Math.max(0,parseInt(e.target.value)||0);$('#v-detP').textContent='P='+curP();resample();});});
+$('#n').addEventListener('input',e=>{st.N=parseInt(e.target.value);$('#v-n').textContent=st.N;});
+$('#seed').addEventListener('change',e=>{st.seed=(parseInt(e.target.value)||1)>>>0;resample();});
+$('#reroll').addEventListener('click',()=>{st.seed=(st.seed*1103515245+12345)>>>0;$('#seed').value=st.seed;resample();});
+document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('[data-mode]').forEach(x=>x.classList.remove('on'));b.classList.add('on');st.mode=b.dataset.mode;const det=st.mode==='detail';$('#detailBox').style.display=det?'':'none';$('#ptsBox').style.display=det?'none':'';resample();}));
+$('#scrub').addEventListener('input',e=>{st.scrub=parseInt(e.target.value);paintKPI();render();});
+$('#resample').addEventListener('click',resample);$('#runMC').addEventListener('click',runMC);$('#runCmp').addEventListener('click',runCmp);
+
+window.__sim={makeRng,genTop,bakeGrid,sampleDefects,overlay,lossOf,monteCarlo,st,dims,rebuild,resample,runMC,runCmp};
+
+/* ══════════════════════════════════════════════════════════════════
+   BOOT
+   ══════════════════════════════════════════════════════════════════ */
+if(new URLSearchParams(location.search).has('embed'))document.body.classList.add('embed');
+rebuild(); resize(); resample(); { const e=$('#v-detP'); if(e) e.textContent='P='+curP(); }
+})();
+</script>
+</body>
+</html>

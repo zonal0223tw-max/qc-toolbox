@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="水分回報">
+<meta name="theme-color" content="#bf5a2f">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.svg">
+<title>染整水分回報 · Dye Moisture Log</title>
+<!--
+═══════════════════════════════════════════════════════════════════════════
+  染整水分回報 · Dye Moisture Log   (generative-lab / dye-moisture-log)
+  ─────────────────────────────────────────────────────────────────────────
+  靈魂：缸是脊椎、工段是肋骨。同一缸號穿過 胚→染色前→染色後。
+  三語：中文(預設) / English / Bahasa Indonesia，🌐 切換、localStorage 記住。
+        domain 字串走 i18n 字典；染整術語：缸號=No.Tangki 胚=Mentah 水分=Kadar Air。
+  存放：IndexedDB（照片 Blob，免爆 localStorage 5MB）。照片 canvas 壓 1024px。
+  離線：零相依單檔 + service worker；host + 加到主畫面才穩（純 file:// 在 iOS 掉 IDB）。
+═══════════════════════════════════════════════════════════════════════════
+-->
+<style>
+  :root{
+    --bg:#f3ede1; --panel:#fbf8f1; --ink:#2c2620; --muted:#9a8f7d;
+    --line:#e4dac7; --terra:#bf5a2f; --terra2:#a64824;
+    --ok:#4caf7d; --warn:#d8a13a;
+    --serif:"PingFang TC","Microsoft JhengHei","微軟正黑體","Noto Sans TC",-apple-system,system-ui,sans-serif;
+    --sans:"PingFang TC","Microsoft JhengHei","微軟正黑體","Noto Sans TC",-apple-system,system-ui,"Helvetica Neue",Arial,sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,monospace;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0}
+  body{color:var(--ink);font-family:var(--sans);background:var(--bg);
+    background-image:radial-gradient(rgba(120,95,55,.06) 1px,transparent 1px);background-size:22px 22px;
+    -webkit-font-smoothing:antialiased;padding-bottom:env(safe-area-inset-bottom)}
+  .app{max-width:560px;margin:0 auto;min-height:100vh;position:relative}
+
+  header{position:sticky;top:0;z-index:30;background:rgba(243,237,225,.92);backdrop-filter:blur(8px);
+    border-bottom:1px solid var(--line);padding:calc(env(safe-area-inset-top) + 12px) 16px 0}
+  .htop{display:flex;align-items:baseline;gap:10px;padding-right:96px}
+  .htop h1{font:700 19px/1.1 var(--serif);margin:0;letter-spacing:.01em}
+  .hstat{font:600 11px var(--mono);color:var(--muted);white-space:nowrap;margin-left:auto}
+  .tabs{display:flex;gap:4px;margin-top:11px}
+  .tab{flex:1;text-align:center;font:600 13px var(--sans);color:var(--muted);
+    padding:9px 4px;border:0;background:transparent;cursor:pointer;border-bottom:2.5px solid transparent}
+  .tab.on{color:var(--terra);border-bottom-color:var(--terra)}
+  .filt{display:flex;gap:8px;padding:9px 0 11px}
+  .filt input{flex:1;font:500 16px var(--sans);color:var(--ink);background:var(--panel);
+    border:1px solid var(--line);border-radius:10px;padding:8px 12px;min-width:0}
+  .filt input::placeholder{color:var(--muted)}
+  .filt button{font:600 13px var(--sans);color:var(--muted);background:var(--panel);
+    border:1px solid var(--line);border-radius:10px;padding:0 12px;cursor:pointer;white-space:nowrap}
+
+  main{padding:14px 16px 120px}
+  .stage{margin-bottom:22px}
+  .shead{display:flex;align-items:center;gap:9px;margin:0 2px 11px}
+  .sdot{width:11px;height:11px;border-radius:50%;flex:none}
+  .shead b{font:700 15px var(--serif)}
+  .shead .scount{font:600 11px var(--mono);color:var(--muted)}
+  .shead .shint{font:400 11px var(--sans);color:var(--muted);margin-left:auto}
+  .cards{display:grid;grid-template-columns:1fr 1fr;gap:11px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;
+    cursor:pointer;transition:.14s;text-align:left;padding:0;font-family:inherit;color:inherit;display:block}
+  .card:active{transform:scale(.98)}
+  .card .pic{aspect-ratio:4/3;background:#ece3d3 center/cover;position:relative;display:flex;align-items:center;justify-content:center}
+  .card .pic .noimg{font:500 11px var(--sans);color:var(--muted)}
+  .card .pic .pcount{position:absolute;right:6px;bottom:6px;font:600 10px var(--mono);color:#fff;
+    background:rgba(0,0,0,.5);border-radius:9px;padding:2px 7px}
+  .card .cb{padding:9px 11px 11px}
+  .card .ct{display:flex;align-items:center;gap:7px}
+  .swatch{width:13px;height:13px;border-radius:50%;border:1px solid rgba(0,0,0,.15);flex:none}
+  .card .tank{font:700 16px var(--mono);letter-spacing:.02em}
+  .card .rd{margin-left:auto;font:700 13px var(--mono);color:var(--terra2);background:#f7ede0;
+    border-radius:8px;padding:2px 8px}
+  .card .meta{font:400 11px var(--sans);color:var(--muted);margin-top:4px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .empty{grid-column:1/-1;text-align:center;color:var(--muted);font:400 12px var(--sans);
+    padding:18px;border:1px dashed var(--line);border-radius:12px}
+
+  .tsum{font:500 12px var(--sans);color:var(--muted);margin:0 2px 12px}
+  .tsum b{color:var(--ink)}
+  .matrix{width:100%;border-collapse:separate;border-spacing:0 7px}
+  .matrix th{font:600 11px var(--sans);color:var(--muted);text-align:center;padding:0 2px 4px}
+  .matrix th.tk{text-align:left;padding-left:4px}
+  .mrow td{background:var(--panel);border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:9px 5px;vertical-align:middle}
+  .mrow td.tk{border-left:1px solid var(--line);border-radius:11px 0 0 11px;padding-left:12px}
+  .mrow td.last{border-right:1px solid var(--line);border-radius:0 11px 11px 0}
+  .mrow .tkname{font:700 15px var(--mono)}
+  .mrow .tkdone{font:600 10px var(--mono);margin-top:2px}
+  .cell{width:100%;border:0;background:transparent;cursor:pointer;font-family:inherit;
+    display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px 2px}
+  .cell .v{font:700 14px var(--mono)}
+  .cell .chk{width:7px;height:7px;border-radius:50%}
+  .cell.miss{color:var(--muted)}
+  .cell.miss .v{font-weight:400;font-size:18px;color:#c9bca5}
+
+  .fab{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 18px);
+    z-index:40;font:700 16px var(--sans);color:#fff;background:var(--terra);border:0;border-radius:30px;
+    padding:14px 26px;box-shadow:0 8px 24px rgba(191,90,47,.4);cursor:pointer;white-space:nowrap}
+  .fab:active{background:var(--terra2)}
+
+  .scrim{position:fixed;inset:0;background:rgba(40,30,20,.4);z-index:50;opacity:0;pointer-events:none;transition:.2s}
+  .scrim.on{opacity:1;pointer-events:auto}
+  .sheet{position:fixed;left:0;right:0;bottom:0;z-index:60;max-width:560px;margin:0 auto;
+    background:var(--bg);border-radius:20px 20px 0 0;box-shadow:0 -10px 40px rgba(40,30,20,.25);
+    transform:translateY(102%);transition:transform .26s cubic-bezier(.2,.8,.2,1);
+    max-height:94vh;overflow-y:auto;padding:6px 18px calc(env(safe-area-inset-bottom) + 22px);-webkit-overflow-scrolling:touch}
+  .sheet.on{transform:translateY(0)}
+  .grip{width:40px;height:4px;background:var(--line);border-radius:3px;margin:8px auto 6px}
+  .sheet h2{font:700 17px var(--serif);margin:4px 2px 14px}
+  .field{margin-bottom:14px}
+  .field label{display:block;font:600 12px var(--sans);color:var(--muted);margin:0 2px 6px}
+  .seg{display:flex;gap:6px}
+  .seg button{flex:1;font:600 14px var(--sans);color:var(--ink);background:var(--panel);
+    border:1.5px solid var(--line);border-radius:11px;padding:11px 4px;cursor:pointer}
+  .seg button.on{color:#fff;border-color:transparent}
+  .inp{width:100%;font:500 16px var(--sans);color:var(--ink);background:var(--panel);
+    border:1.5px solid var(--line);border-radius:11px;padding:12px 13px}
+  .inp:focus{outline:0;border-color:var(--terra)}
+  textarea.inp{resize:vertical;min-height:48px;font-family:var(--sans)}
+  .row2{display:flex;gap:11px}
+  .row2 .field{flex:1}
+  .colorrow{display:flex;align-items:center;gap:10px}
+  .colorrow input[type=color]{width:46px;height:46px;border:1.5px solid var(--line);border-radius:11px;background:var(--panel);padding:3px;cursor:pointer}
+  .photobtns{display:flex;gap:9px;margin-bottom:10px}
+  .photobtns label{flex:1;text-align:center;font:600 14px var(--sans);color:var(--terra2);
+    background:#f7ede0;border:1.5px dashed #d9b896;border-radius:11px;padding:13px 4px;cursor:pointer}
+  .photobtns input{display:none}
+  .thumbs{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+  .thumbs .th{position:relative;aspect-ratio:1;border-radius:9px;background:#ece3d3 center/cover;border:1px solid var(--line)}
+  .thumbs .th button{position:absolute;top:-6px;right:-6px;width:21px;height:21px;border-radius:50%;
+    background:var(--terra2);color:#fff;border:2px solid var(--bg);font:700 12px var(--sans);cursor:pointer;line-height:1;padding:0}
+  .acts{display:flex;gap:10px;margin-top:8px}
+  .acts button{flex:1;font:700 15px var(--sans);border-radius:12px;padding:14px;cursor:pointer;border:1.5px solid var(--line)}
+  .acts .save{flex:2;background:var(--terra);color:#fff;border-color:transparent}
+  .acts .save:active{background:var(--terra2)}
+  .acts .cancel{background:var(--panel);color:var(--muted)}
+  .acts .del{background:#fff;color:var(--terra2);border-color:#e7c4b4;flex:none;padding:14px 16px}
+
+  .lb{position:fixed;inset:0;background:rgba(10,8,6,.92);z-index:80;display:none;align-items:center;justify-content:center;flex-direction:column}
+  .lb.on{display:flex}
+  .lb img{max-width:96vw;max-height:84vh;object-fit:contain;border-radius:6px}
+  .lb .x{position:absolute;top:calc(env(safe-area-inset-top) + 14px);right:18px;font:700 22px var(--sans);color:#fff;background:rgba(255,255,255,.15);border:0;border-radius:50%;width:42px;height:42px;cursor:pointer}
+  .lb .nav{margin-top:14px;display:flex;gap:18px;align-items:center}
+  .lb .nav button{font:700 16px var(--sans);color:#fff;background:rgba(255,255,255,.15);border:0;border-radius:20px;padding:9px 20px;cursor:pointer}
+  .lb .nav span{color:#fff;font:600 13px var(--mono)}
+
+  /* 右上 🌐 語言 + ⋯ 選單 */
+  .topbar{position:fixed;right:16px;top:calc(env(safe-area-inset-top) + 12px);z-index:31;display:flex;gap:8px}
+  .tb{position:relative}
+  .tbBtn{font:700 14px var(--sans);background:var(--panel);border:1px solid var(--line);border-radius:10px;height:38px;padding:0 11px;cursor:pointer;color:var(--ink);display:flex;align-items:center;gap:4px}
+  .pop{position:absolute;right:0;top:44px;background:var(--panel);border:1px solid var(--line);border-radius:12px;
+    box-shadow:0 12px 30px rgba(80,60,30,.18);padding:6px;display:none;min-width:190px}
+  .pop.on{display:block}
+  .pop button{display:block;width:100%;text-align:left;font:500 13px var(--sans);color:var(--ink);
+    background:transparent;border:0;border-radius:8px;padding:10px 12px;cursor:pointer}
+  .pop button:active{background:var(--bg)}
+  .pop button.on{background:#f4ead9;color:var(--terra2);font-weight:700}
+  .pop .sep{height:1px;background:var(--line);margin:5px 6px}
+  .pop .imp{position:relative;overflow:hidden}
+  .pop .imp input{position:absolute;inset:0;opacity:0;cursor:pointer}
+
+  .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%) translateY(20px);z-index:90;
+    background:var(--ink);color:#fff;font:600 13px var(--sans);padding:11px 18px;border-radius:22px;opacity:0;transition:.22s;pointer-events:none;max-width:90vw;text-align:center}
+  .toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+
+  body.embed .fab,body.embed .topbar,body.embed .filt,body.embed header{display:none}
+  body.embed main{padding-top:16px}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="htop">
+      <h1 data-i18n="appTitle">染整水分回報</h1>
+      <span class="hstat" id="hstat"></span>
+    </div>
+    <div class="tabs">
+      <button class="tab on" data-view="stage" data-i18n="tab_stage">工段</button>
+      <button class="tab" data-view="tank" data-i18n="tab_tank">缸別總覽</button>
+    </div>
+    <div class="filt" id="filt">
+      <input id="q" type="text" inputmode="search" data-i18n-ph="ph_search" placeholder="搜缸號 / 顏色…">
+      <button id="qclr" data-i18n="btn_clear">清除</button>
+    </div>
+  </header>
+
+  <div class="topbar">
+    <div class="tb">
+      <button id="langBtn" class="tbBtn" aria-label="Language">🌐 <span id="langNow">中</span></button>
+      <div class="pop" id="langPop">
+        <button data-lang="zh">中文</button>
+        <button data-lang="en">English</button>
+        <button data-lang="id">Bahasa Indonesia</button>
+      </div>
+    </div>
+    <div class="tb">
+      <button id="menuBtn" class="tbBtn" aria-label="Menu">⋯</button>
+      <div class="pop" id="menuPop">
+        <button id="expHtml" data-i18n="m_expHtml">📄 匯出 HTML 報告（含照片）</button>
+        <button id="expJson" data-i18n="m_expJson">💾 匯出 JSON 備份</button>
+        <div class="sep"></div>
+        <button class="imp"><span data-i18n="m_imp">📥 匯入 JSON 還原</span><input type="file" accept="application/json,.json" id="impFile"></button>
+        <div class="sep"></div>
+        <button id="howto" data-i18n="m_howto">📲 怎麼放上 iPhone 離線用？</button>
+      </div>
+    </div>
+  </div>
+
+  <main id="main"></main>
+
+  <button class="fab" id="fab" data-i18n="fab">＋ 記一筆</button>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<div class="sheet" id="sheet">
+  <div class="grip"></div>
+  <h2 id="sheetTitle">記一筆</h2>
+  <div class="field">
+    <label data-i18n="lbl_stage">工段</label>
+    <div class="seg" id="segStage"></div>
+  </div>
+  <div class="row2">
+    <div class="field">
+      <label data-i18n="lbl_tank">缸號</label>
+      <input class="inp" id="fTank" type="text" inputmode="text" autocapitalize="characters" data-i18n-ph="ph_tank" placeholder="如 A1203">
+    </div>
+    <div class="field">
+      <label data-i18n="lbl_read">讀值（水分 %）</label>
+      <input class="inp" id="fRead" type="text" inputmode="decimal" data-i18n-ph="ph_read" placeholder="如 8.2">
+    </div>
+  </div>
+  <div class="field">
+    <label data-i18n="lbl_color">顏色</label>
+    <div class="colorrow">
+      <input type="color" id="fColor" value="#b9a37e">
+      <input class="inp" id="fColorName" type="text" data-i18n-ph="ph_color" placeholder="顏色名 / 色號（如 寶藍 19-4052）">
+    </div>
+  </div>
+  <div class="field">
+    <label data-i18n="lbl_photo">照片</label>
+    <div class="photobtns">
+      <label><span data-i18n="btn_cam">📷 拍照</span><input type="file" accept="image/*" capture="environment" id="fCam"></label>
+      <label><span data-i18n="btn_lib">🖼 相簿</span><input type="file" accept="image/*" multiple id="fLib"></label>
+    </div>
+    <div class="thumbs" id="thumbs"></div>
+  </div>
+  <div class="field">
+    <label data-i18n="lbl_note">備註（選填：水分儀狀況 / 異常）</label>
+    <textarea class="inp" id="fNote" data-i18n-ph="ph_note" placeholder="如 出缸後讀值偏高、需復測 / 機台 #2"></textarea>
+  </div>
+  <div class="acts">
+    <button class="cancel" id="btnCancel" data-i18n="btn_cancel">取消</button>
+    <button class="del" id="btnDel" data-i18n="btn_del" hidden>刪除</button>
+    <button class="save" id="btnSave" data-i18n="btn_save">儲存</button>
+  </div>
+</div>
+
+<div class="lb" id="lb">
+  <button class="x" id="lbX">×</button>
+  <img id="lbImg" alt="">
+  <div class="nav"><button id="lbPrev">‹</button><span id="lbIdx"></span><button id="lbNext">›</button></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* ════════════════════════ i18n 字典（中 / English / Bahasa Indonesia） ════════════════════════ */
+const STR = {
+  zh:{
+    appTitle:'染整水分回報',
+    tab_stage:'工段', tab_tank:'缸別總覽',
+    ph_search:'搜缸號 / 顏色…', btn_clear:'清除',
+    m_expHtml:'📄 匯出 HTML 報告（含照片）', m_expJson:'💾 匯出 JSON 備份',
+    m_imp:'📥 匯入 JSON 還原', m_howto:'📲 怎麼放上 iPhone 離線用？',
+    fab:'＋ 記一筆', f_new:'記一筆', f_edit:'編輯紀錄',
+    lbl_stage:'工段', lbl_tank:'缸號', ph_tank:'如 A1203',
+    lbl_read:'讀值（水分 %）', ph_read:'如 8.2',
+    lbl_color:'顏色', ph_color:'顏色名 / 色號（如 寶藍 19-4052）',
+    lbl_photo:'照片', btn_cam:'📷 拍照', btn_lib:'🖼 相簿',
+    lbl_note:'備註（選填：水分儀狀況 / 異常）', ph_note:'如 出缸後讀值偏高、需復測 / 機台 #2',
+    btn_cancel:'取消', btn_del:'刪除', btn_save:'儲存',
+    st_greige:'胚', st_preDye:'染色前', st_postDye:'染色後',
+    hint_greige:'染前胚布', hint_preDye:'下缸前', hint_postDye:'出缸 / 烘後',
+    th_tank:'缸號', empty_stage:'尚無紀錄', empty_tank:'尚無缸別資料', noimg:'無照片',
+    u_rec:'筆', u_tank:'缸', u_photo:'張', s_complete:'收齊', s_incomplete:'還缺',
+    toast_need:'至少填缸號或拍張照', toast_saved:'已存', toast_updated:'已更新', toast_deleted:'已刪',
+    confirm_del:'刪除這筆紀錄？', toast_pack:'打包中…', toast_imported:'已匯入', toast_import_fail:'匯入失敗：檔案格式不符',
+    toast_report:'產生報告…',
+    rpt_title:'染整工段 · 水分儀回報', rpt_missing:'— 未記錄 —', rpt_empty:'尚無資料',
+    rpt_gen:'產出', rpt_archive:'離線單檔可存查',
+    howto:'放上 iPhone 離線用：\n\n1. 把這個網頁 host 一次（GitHub Pages 等），用 iPhone Safari 開。\n2. 點分享 ⬆️ →「加入主畫面」。\n3. 從主畫面圖示開啟 → 全螢幕、離線可用，資料存在手機裡。\n4. 拍照用「📷 拍照」直接叫相機；多張用「🖼 相簿」。\n5. 收工用 ⋯ →「匯出 HTML / JSON」透過 AirDrop 傳回電腦。\n\n⚠️ 直接用 file:// 開的離線檔，iOS 可能不保證留住資料，建議走「加入主畫面」。',
+    langName:'中', locale:'zh-TW'
+  },
+  en:{
+    appTitle:'Dye Moisture Log',
+    tab_stage:'Stages', tab_tank:'By Tank',
+    ph_search:'Search tank / color…', btn_clear:'Clear',
+    m_expHtml:'📄 Export HTML report (with photos)', m_expJson:'💾 Export JSON backup',
+    m_imp:'📥 Import JSON', m_howto:'📲 How to use offline on iPhone?',
+    fab:'＋ Add record', f_new:'Add record', f_edit:'Edit record',
+    lbl_stage:'Stage', lbl_tank:'Tank No.', ph_tank:'e.g. A1203',
+    lbl_read:'Reading (Moisture %)', ph_read:'e.g. 8.2',
+    lbl_color:'Color', ph_color:'Color name / code (e.g. Royal Blue 19-4052)',
+    lbl_photo:'Photos', btn_cam:'📷 Camera', btn_lib:'🖼 Gallery',
+    lbl_note:'Note (optional: meter status / anomaly)', ph_note:'e.g. high after dyeing, recheck / machine #2',
+    btn_cancel:'Cancel', btn_del:'Delete', btn_save:'Save',
+    st_greige:'Greige', st_preDye:'Pre-Dye', st_postDye:'Post-Dye',
+    hint_greige:'Raw fabric', hint_preDye:'Before vat', hint_postDye:'Out of vat / dried',
+    th_tank:'Tank', empty_stage:'No records', empty_tank:'No tank data', noimg:'No photo',
+    u_rec:'recs', u_tank:'tanks', u_photo:'', s_complete:'complete', s_incomplete:'incomplete',
+    toast_need:'Enter tank no. or take a photo', toast_saved:'Saved', toast_updated:'Updated', toast_deleted:'Deleted',
+    confirm_del:'Delete this record?', toast_pack:'Packing…', toast_imported:'Imported', toast_import_fail:'Import failed: bad format',
+    toast_report:'Generating report…',
+    rpt_title:'Dyeing Stages · Moisture Log', rpt_missing:'— not recorded —', rpt_empty:'No data',
+    rpt_gen:'Generated', rpt_archive:'offline single-file archive',
+    howto:'Use offline on iPhone:\n\n1. Host this page once (e.g. GitHub Pages), open it in iPhone Safari.\n2. Tap Share ⬆️ → "Add to Home Screen".\n3. Open from the home-screen icon → full-screen, offline, data stored on the phone.\n4. Use "📷 Camera" to shoot directly; "🖼 Gallery" for multiple.\n5. When done, ⋯ → "Export HTML / JSON" and send back via AirDrop.\n\n⚠️ Opening as a raw file:// may not persist data on iOS — prefer "Add to Home Screen".',
+    langName:'EN', locale:'en-US'
+  },
+  id:{
+    appTitle:'Catatan Kadar Air Celup',
+    tab_stage:'Tahap', tab_tank:'Per Tangki',
+    ph_search:'Cari tangki / warna…', btn_clear:'Hapus',
+    m_expHtml:'📄 Ekspor laporan HTML (dengan foto)', m_expJson:'💾 Ekspor cadangan JSON',
+    m_imp:'📥 Impor JSON', m_howto:'📲 Cara pakai offline di iPhone?',
+    fab:'＋ Tambah', f_new:'Tambah catatan', f_edit:'Edit catatan',
+    lbl_stage:'Tahap', lbl_tank:'No. Tangki', ph_tank:'mis. A1203',
+    lbl_read:'Nilai (Kadar Air %)', ph_read:'mis. 8.2',
+    lbl_color:'Warna', ph_color:'Nama / kode warna (mis. Biru Royal 19-4052)',
+    lbl_photo:'Foto', btn_cam:'📷 Kamera', btn_lib:'🖼 Galeri',
+    lbl_note:'Catatan (opsional: status alat / anomali)', ph_note:'mis. nilai tinggi setelah celup, cek ulang / mesin #2',
+    btn_cancel:'Batal', btn_del:'Hapus', btn_save:'Simpan',
+    st_greige:'Mentah', st_preDye:'Sebelum Celup', st_postDye:'Sesudah Celup',
+    hint_greige:'Kain mentah', hint_preDye:'Sebelum masuk bak', hint_postDye:'Keluar bak / kering',
+    th_tank:'Tangki', empty_stage:'Belum ada catatan', empty_tank:'Belum ada data tangki', noimg:'Tanpa foto',
+    u_rec:'catatan', u_tank:'tangki', u_photo:'', s_complete:'lengkap', s_incomplete:'kurang',
+    toast_need:'Isi no. tangki atau ambil foto', toast_saved:'Tersimpan', toast_updated:'Diperbarui', toast_deleted:'Dihapus',
+    confirm_del:'Hapus catatan ini?', toast_pack:'Menyiapkan…', toast_imported:'Terimpor', toast_import_fail:'Impor gagal: format salah',
+    toast_report:'Membuat laporan…',
+    rpt_title:'Tahap Celup · Catatan Kadar Air', rpt_missing:'— belum dicatat —', rpt_empty:'Belum ada data',
+    rpt_gen:'Dibuat', rpt_archive:'arsip file tunggal offline',
+    howto:'Pakai offline di iPhone:\n\n1. Host halaman ini sekali (mis. GitHub Pages), buka di Safari iPhone.\n2. Ketuk Bagikan ⬆️ → "Tambahkan ke Layar Utama".\n3. Buka dari ikon layar utama → layar penuh, offline, data tersimpan di HP.\n4. Pakai "📷 Kamera" untuk foto langsung; "🖼 Galeri" untuk banyak foto.\n5. Selesai → ⋯ → "Ekspor HTML / JSON", kirim balik via AirDrop.\n\n⚠️ Membuka sebagai file:// mungkin tidak menyimpan data di iOS — disarankan "Tambahkan ke Layar Utama".',
+    langName:'ID', locale:'id-ID'
+  }
+};
+let lang = 'zh';
+try{ const sv=localStorage.getItem('dyelog-lang'); if(sv && STR[sv]) lang=sv; }catch(e){}
+const t = k => (STR[lang] && STR[lang][k] != null) ? STR[lang][k] : (STR.zh[k] != null ? STR.zh[k] : k);
+
+/* ════════════════════════ DOMAIN（工段：標籤走 i18n key） ════════════════════════ */
+const STAGES = [
+  {key:'greige', hex:'#a98c63'},
+  {key:'preDye', hex:'#3a86a8'},
+  {key:'postDye',hex:'#9a4f9e'},
+];
+const SK = STAGES.map(s=>s.key);
+const stageOf = k => STAGES.find(s=>s.key===k) || STAGES[0];
+const sLabel = k => t('st_'+k);
+const sHint  = k => t('hint_'+k);
+
+/* ════════════════════════ STORE（IndexedDB） ════════════════════════ */
+const DB='dyelog', STORE='records';
+function idb(){return new Promise((res,rej)=>{const r=indexedDB.open(DB,1);
+  r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE,{keyPath:'id'});};
+  r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});}
+async function dbAll(){const db=await idb();return new Promise((res,rej)=>{const t2=db.transaction(STORE).objectStore(STORE).getAll();t2.onsuccess=()=>res(t2.result||[]);t2.onerror=()=>rej(t2.error);});}
+async function dbPut(rec){const db=await idb();return new Promise((res,rej)=>{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).put(rec);tx.oncomplete=()=>res();tx.onerror=()=>rej(tx.error);});}
+async function dbDel(id){const db=await idb();return new Promise((res,rej)=>{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).delete(id);tx.oncomplete=()=>res();tx.onerror=()=>rej(tx.error);});}
+
+/* ════════════════════════ STATE ════════════════════════ */
+const EMBED = new URLSearchParams(location.search).has('embed');
+let state = {records:[], view:'stage', q:''};
+let draft = null;
+let urlPool = [];
+
+const $ = s => document.querySelector(s);
+const uid = () => Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,7);
+const esc = s => (s==null?'':String(s)).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function objURL(blob){const u=URL.createObjectURL(blob);urlPool.push(u);return u;}
+function freeURLs(){urlPool.forEach(u=>URL.revokeObjectURL(u));urlPool=[];}
+
+async function shrink(file,max=1024,q=0.6){
+  let w,h,draw;
+  try{
+    const bmp=await createImageBitmap(file,{imageOrientation:'from-image'});
+    w=bmp.width;h=bmp.height;draw=(c)=>{c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);bmp.close&&bmp.close();};
+  }catch(e){
+    const img=await new Promise((res,rej)=>{const i=new Image();const u=URL.createObjectURL(file);i.onload=()=>{URL.revokeObjectURL(u);res(i);};i.onerror=rej;i.src=u;});
+    w=img.naturalWidth;h=img.naturalHeight;draw=(c)=>c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+  }
+  const sc=Math.min(1,max/Math.max(w,h));
+  const c=document.createElement('canvas');c.width=Math.max(1,Math.round(w*sc));c.height=Math.max(1,Math.round(h*sc));
+  draw(c);
+  return await new Promise(res=>c.toBlob(b=>res(b||file),'image/jpeg',q));
+}
+
+/* ════════════════════════ RENDER ════════════════════════ */
+function matchQ(r){const q=state.q.trim().toLowerCase();if(!q)return true;
+  return (r.tank||'').toLowerCase().includes(q)||(r.colorName||'').toLowerCase().includes(q);}
+
+function render(){
+  freeURLs();
+  $('#hstat').textContent = `${state.records.length} ${t('u_rec')} · ${tanks().length} ${t('u_tank')}`;
+  document.querySelectorAll('.tab').forEach(t2=>t2.classList.toggle('on',t2.dataset.view===state.view));
+  $('#main').innerHTML = state.view==='stage' ? renderStage() : renderTank();
+  wireCells();
+}
+
+function renderStage(){
+  return STAGES.map(s=>{
+    const recs = state.records.filter(r=>r.stage===s.key && matchQ(r)).sort((a,b)=>b.ts-a.ts);
+    const cards = recs.length ? recs.map(cardHTML).join('') : `<div class="empty">${t('empty_stage')}</div>`;
+    return `<section class="stage">
+      <div class="shead">
+        <span class="sdot" style="background:${s.hex}"></span>
+        <b>${sLabel(s.key)}</b><span class="scount">${recs.length}</span>
+        <span class="shint">${sHint(s.key)}</span>
+      </div>
+      <div class="cards">${cards}</div>
+    </section>`;
+  }).join('');
+}
+
+function cardHTML(r){
+  const pcU = t('u_photo');
+  const pic = (r.photos&&r.photos.length)
+    ? `<div class="pic" style="background-image:url('${objURL(r.photos[0])}')">${r.photos.length>1?`<span class="pcount">${r.photos.length}${pcU?' '+pcU:''}</span>`:''}</div>`
+    : `<div class="pic"><span class="noimg">${t('noimg')}</span></div>`;
+  return `<button class="card" data-id="${r.id}">
+    ${pic}
+    <div class="cb">
+      <div class="ct">
+        <span class="swatch" style="background:${esc(r.color||'#ccc')}"></span>
+        <span class="tank">${esc(r.tank||'—')}</span>
+        ${r.reading?`<span class="rd">${esc(r.reading)}</span>`:''}
+      </div>
+      <div class="meta">${esc(r.colorName||'')}${r.note?(r.colorName?' · ':'')+esc(r.note):''}</div>
+    </div>
+  </button>`;
+}
+
+function tanks(){
+  const m=new Map();
+  state.records.forEach(r=>{const k=(r.tank||'—').trim()||'—';if(!m.has(k))m.set(k,{});m.get(k)[r.stage]=r;});
+  return [...m.entries()].map(([tank,byStage])=>({tank,byStage})).sort((a,b)=>a.tank.localeCompare(b.tank,'en',{numeric:true}));
+}
+
+function renderTank(){
+  const rows = tanks().filter(t2=>{const q=state.q.trim().toLowerCase();if(!q)return true;return t2.tank.toLowerCase().includes(q);});
+  const full = rows.filter(t2=>SK.every(k=>t2.byStage[k])).length;
+  const part = rows.length-full;
+  const head = `<p class="tsum"><b>${rows.length}</b> ${t('u_tank')} · <b style="color:var(--ok)">${full}</b> ${t('s_complete')}(3/3) · <b style="color:var(--warn)">${part}</b> ${t('s_incomplete')}</p>`;
+  if(!rows.length) return head+`<div class="empty">${t('empty_tank')}</div>`;
+  const ths = STAGES.map(s=>`<th>${sLabel(s.key)}</th>`).join('');
+  const body = rows.map(t2=>{
+    const done = SK.filter(k=>t2.byStage[k]).length;
+    const cells = STAGES.map((s,i)=>{
+      const r=t2.byStage[s.key];const last=i===STAGES.length-1?' last':'';
+      if(r) return `<td class="${last}"><button class="cell" data-id="${r.id}"><span class="v" style="color:${s.hex}">${esc(r.reading||'✓')}</span><span class="chk" style="background:${s.hex}"></span></button></td>`;
+      return `<td class="${last}"><button class="cell miss" data-add="${s.key}" data-tank="${esc(t2.tank)}"><span class="v">＋</span></button></td>`;
+    }).join('');
+    const dc = done===3?'var(--ok)':'var(--warn)';
+    return `<tr class="mrow">
+      <td class="tk"><div class="tkname">${esc(t2.tank)}</div><div class="tkdone" style="color:${dc}">${done}/3</div></td>
+      ${cells}
+    </tr>`;
+  }).join('');
+  return head+`<table class="matrix"><thead><tr><th class="tk">${t('th_tank')}</th>${ths}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+function wireCells(){
+  document.querySelectorAll('[data-id]').forEach(el=>el.onclick=()=>openEdit(el.dataset.id));
+  document.querySelectorAll('[data-add]').forEach(el=>el.onclick=()=>openNew(el.dataset.add, el.dataset.tank));
+}
+
+/* ════════════════════════ 表單 ════════════════════════ */
+function renderSeg(){
+  $('#segStage').innerHTML = STAGES.map(s=>
+    `<button data-k="${s.key}" style="${draft.stage===s.key?`background:${s.hex}`:''}" class="${draft.stage===s.key?'on':''}">${sLabel(s.key)}</button>`).join('');
+  $('#segStage').querySelectorAll('button').forEach(b=>b.onclick=()=>{draft.stage=b.dataset.k;renderSeg();});
+}
+function renderThumbs(){
+  $('#thumbs').innerHTML = draft.photos.map((b,i)=>
+    `<div class="th" style="background-image:url('${objURL(b)}')"><button data-rm="${i}">×</button></div>`).join('');
+  $('#thumbs').querySelectorAll('[data-rm]').forEach(btn=>btn.onclick=(e)=>{e.stopPropagation();draft.photos.splice(+btn.dataset.rm,1);renderThumbs();});
+}
+function fillForm(){
+  renderSeg();
+  $('#fTank').value=draft.tank||''; $('#fRead').value=draft.reading||'';
+  $('#fColor').value=draft.color||'#b9a37e'; $('#fColorName').value=draft.colorName||'';
+  $('#fNote').value=draft.note||''; renderThumbs();
+  $('#btnDel').hidden = !draft.id;
+  $('#sheetTitle').textContent = t(draft.id ? 'f_edit' : 'f_new');
+}
+function openSheet(){fillForm();$('#scrim').classList.add('on');$('#sheet').classList.add('on');}
+function closeSheet(){$('#scrim').classList.remove('on');$('#sheet').classList.remove('on');draft=null;render();}
+function openNew(stage,tank){draft={stage:stage||'greige',tank:tank||'',color:'#b9a37e',colorName:'',reading:'',note:'',photos:[]};openSheet();}
+function openEdit(id){const r=state.records.find(x=>x.id===id);if(!r)return;
+  draft={id:r.id,stage:r.stage,tank:r.tank,color:r.color,colorName:r.colorName,reading:r.reading,note:r.note,photos:[...(r.photos||[])],ts:r.ts};openSheet();}
+
+async function addPhotos(files){
+  for(const f of files){try{draft.photos.push(await shrink(f));}catch(e){draft.photos.push(f);}}
+  renderThumbs();
+}
+async function saveDraft(){
+  draft.tank=$('#fTank').value.trim(); draft.reading=$('#fRead').value.trim();
+  draft.color=$('#fColor').value; draft.colorName=$('#fColorName').value.trim(); draft.note=$('#fNote').value.trim();
+  if(!draft.tank && !draft.photos.length && !draft.reading){toast(t('toast_need'));return;}
+  const isEdit=!!draft.id;
+  const rec={id:draft.id||uid(),stage:draft.stage,tank:draft.tank,color:draft.color,colorName:draft.colorName,
+    reading:draft.reading,note:draft.note,photos:draft.photos,ts:draft.ts||Date.now()};
+  await dbPut(rec); state.records=await dbAll(); closeSheet(); toast(isEdit?t('toast_updated'):t('toast_saved'));
+}
+async function delDraft(){if(!draft.id)return;if(!confirm(t('confirm_del')))return;await dbDel(draft.id);state.records=await dbAll();closeSheet();toast(t('toast_deleted'));}
+
+/* ════════════════════════ lightbox ════════════════════════ */
+let lbPhotos=[],lbI=0;
+function openLB(photos,i){lbPhotos=photos;lbI=i||0;paintLB();$('#lb').classList.add('on');}
+function paintLB(){if(!lbPhotos.length)return;$('#lbImg').src=objURL(lbPhotos[lbI]);$('#lbIdx').textContent=`${lbI+1} / ${lbPhotos.length}`;}
+$('#lbX').onclick=()=>$('#lb').classList.remove('on');
+$('#lbPrev').onclick=()=>{lbI=(lbI-1+lbPhotos.length)%lbPhotos.length;paintLB();};
+$('#lbNext').onclick=()=>{lbI=(lbI+1)%lbPhotos.length;paintLB();};
+
+/* ════════════════════════ 匯出 / 匯入 ════════════════════════ */
+const b2d = b=>new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(b);});
+const d2b = async u=>(await fetch(u)).blob();
+
+async function deliver(blob,filename,mime){
+  try{const file=new File([blob],filename,{type:mime});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:filename});return;}
+  }catch(e){if(e&&e.name==='AbortError')return;}
+  const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=filename;
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);
+}
+async function recordsToJSON(){
+  const out=[];
+  for(const r of state.records){
+    const photos=[];for(const b of (r.photos||[]))photos.push(await b2d(b));
+    out.push({id:r.id,stage:r.stage,tank:r.tank,color:r.color,colorName:r.colorName,reading:r.reading,note:r.note,ts:r.ts,photos});
+  }
+  return out;
+}
+async function exportJSON(){
+  toast(t('toast_pack'));const data={app:'dye-moisture-log',v:1,exportedAt:Date.now(),records:await recordsToJSON()};
+  await deliver(new Blob([JSON.stringify(data)],{type:'application/json'}),`DyeMoistureLog_${stamp()}.json`,'application/json');
+}
+async function importJSON(file){
+  try{const data=JSON.parse(await file.text());const recs=data.records||data;let n=0;
+    for(const r of recs){const photos=[];for(const u of (r.photos||[]))photos.push(await d2b(u));
+      await dbPut({id:r.id||uid(),stage:r.stage,tank:r.tank,color:r.color,colorName:r.colorName,reading:r.reading,note:r.note,ts:r.ts||Date.now(),photos});n++;}
+    state.records=await dbAll();render();toast(`${t('toast_imported')} ${n} ${t('u_rec')}`);
+  }catch(e){toast(t('toast_import_fail'));}
+}
+function stamp(){const d=new Date();const p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`;}
+
+async function exportHTML(){
+  toast(t('toast_report'));
+  const recs=await recordsToJSON();
+  const byTank={};recs.forEach(r=>{const k=(r.tank||'—').trim()||'—';(byTank[k]=byTank[k]||[]).push(r);});
+  const order=Object.keys(byTank).sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
+  const lab=k=>sLabel(k), hx=k=>stageOf(k).hex;
+  const sections=order.map(tk=>{
+    const rs=byTank[tk];const done=SK.filter(k=>rs.some(r=>r.stage===k)).length;
+    const blocks=SK.map(k=>{const r=rs.find(x=>x.stage===k);
+      if(!r)return `<div class="st miss"><div class="sl" style="--c:${hx(k)}">${lab(k)}</div><div class="sv">${t('rpt_missing')}</div></div>`;
+      const imgs=(r.photos||[]).map(u=>`<img src="${u}" loading="lazy">`).join('');
+      return `<div class="st"><div class="sl" style="--c:${hx(k)}">${lab(k)}</div>
+        <div class="sv"><b>${esc(r.reading||'—')}</b>${r.colorName?' · '+esc(r.colorName):''}${r.note?'<br><span class="nt">'+esc(r.note)+'</span>':''}</div>
+        <div class="imgs">${imgs||'<span class="ni">'+t('noimg')+'</span>'}</div></div>`;
+    }).join('');
+    const sw=rs.find(r=>r.color)?rs.find(r=>r.color).color:'#ccc';
+    return `<section class="tk"><h2><span class="dot" style="background:${sw}"></span>${esc(tk)} <small>${done}/3</small></h2>${blocks}</section>`;
+  }).join('');
+  const sub=`${t('rpt_gen')} ${new Date().toLocaleString(t('locale'))} · ${order.length} ${t('u_tank')} · ${recs.length} ${t('u_rec')} · ${t('rpt_archive')}`;
+  const html=`<!DOCTYPE html><html lang="${document.documentElement.lang}"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(t('appTitle'))} ${stamp()}</title><style>
+body{margin:0;font-family:"PingFang TC","Microsoft JhengHei",system-ui,sans-serif;background:#f3ede1;color:#2c2620;padding:24px;max-width:780px;margin:0 auto}
+h1{font-size:23px;margin:0 0 4px}.sub{color:#9a8f7d;font-size:13px;margin:0 0 22px}
+.tk{background:#fbf8f1;border:1px solid #e4dac7;border-radius:14px;padding:16px;margin-bottom:16px}
+.tk h2{font-size:18px;margin:0 0 12px;display:flex;align-items:center;gap:9px}.tk h2 small{margin-left:auto;font:600 12px ui-monospace,monospace;color:#9a8f7d}
+.dot{width:15px;height:15px;border-radius:50%;border:1px solid rgba(0,0,0,.15)}
+.st{display:grid;grid-template-columns:92px 1fr;gap:10px;padding:10px 0;border-top:1px dashed #e4dac7;align-items:start}
+.st.miss{opacity:.5}.sl{font-weight:700;font-size:14px;border-left:4px solid var(--c);padding-left:8px}
+.sv b{font:700 16px ui-monospace,monospace;color:#a64824}.nt{color:#9a8f7d;font-size:12px}
+.imgs{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:7px;margin-top:4px}.imgs img{width:110px;height:82px;object-fit:cover;border-radius:7px;border:1px solid #e4dac7}
+.ni{color:#bbb;font-size:12px}
+</style></head><body><h1>${esc(t('rpt_title'))}</h1><p class="sub">${esc(sub)}</p>${sections||'<p>'+t('rpt_empty')+'</p>'}</body></html>`;
+  await deliver(new Blob([html],{type:'text/html'}),`DyeMoistureLog_report_${stamp()}.html`,'text/html');
+}
+
+/* ════════════════════════ 語言切換 ════════════════════════ */
+function applyLang(){
+  document.documentElement.lang = lang==='zh' ? 'zh-Hant' : lang;
+  document.querySelectorAll('[data-i18n]').forEach(el=>el.textContent=t(el.dataset.i18n));
+  document.querySelectorAll('[data-i18n-ph]').forEach(el=>el.placeholder=t(el.dataset.i18nPh));
+  $('#langNow').textContent=t('langName');
+  document.querySelectorAll('#langPop [data-lang]').forEach(b=>b.classList.toggle('on',b.dataset.lang===lang));
+  render();
+}
+function setLang(code){ if(!STR[code])return; lang=code; try{localStorage.setItem('dyelog-lang',code);}catch(e){} $('#langPop').classList.remove('on'); applyLang(); }
+
+/* ════════════════════════ UI 線路 ════════════════════════ */
+function toast(m){const el=$('#toast');el.textContent=m;el.classList.add('on');clearTimeout(toast._t);toast._t=setTimeout(()=>el.classList.remove('on'),1900);}
+$('#fab').onclick=()=>openNew('greige','');
+$('#btnSave').onclick=saveDraft; $('#btnCancel').onclick=closeSheet; $('#btnDel').onclick=delDraft;
+$('#scrim').onclick=closeSheet;
+$('#fCam').onchange=e=>{addPhotos([...e.target.files]);e.target.value='';};
+$('#fLib').onchange=e=>{addPhotos([...e.target.files]);e.target.value='';};
+document.querySelectorAll('.tab').forEach(t2=>t2.onclick=()=>{state.view=t2.dataset.view;render();});
+$('#q').oninput=e=>{state.q=e.target.value;render();};
+$('#qclr').onclick=()=>{state.q='';$('#q').value='';render();};
+$('#menuBtn').onclick=e=>{e.stopPropagation();$('#menuPop').classList.toggle('on');$('#langPop').classList.remove('on');};
+$('#langBtn').onclick=e=>{e.stopPropagation();$('#langPop').classList.toggle('on');$('#menuPop').classList.remove('on');};
+$('#langPop').querySelectorAll('[data-lang]').forEach(b=>b.onclick=()=>setLang(b.dataset.lang));
+$('#langPop').onclick=e=>e.stopPropagation();
+document.body.addEventListener('click',()=>{$('#menuPop').classList.remove('on');$('#langPop').classList.remove('on');});
+$('#menuPop').onclick=e=>e.stopPropagation();
+$('#expJson').onclick=()=>{$('#menuPop').classList.remove('on');exportJSON();};
+$('#expHtml').onclick=()=>{$('#menuPop').classList.remove('on');exportHTML();};
+$('#impFile').onchange=e=>{if(e.target.files[0])importJSON(e.target.files[0]);e.target.value='';};
+$('#howto').onclick=()=>{$('#menuPop').classList.remove('on');alert(t('howto'));};
+
+$('#main').addEventListener('click',e=>{
+  const pic=e.target.closest('.card .pic');if(!pic)return;
+  const id=e.target.closest('.card').dataset.id;const r=state.records.find(x=>x.id===id);
+  if(r&&r.photos&&r.photos.length){e.stopPropagation();openLB(r.photos,0);}
+},true);
+
+/* ════════════════════════ 啟動 ════════════════════════ */
+async function boot(){
+  if(EMBED) document.body.classList.add('embed');
+  try{ state.records=await dbAll(); }catch(e){ state.records=[]; }
+  if(EMBED && !state.records.length) state.records = demoRecords();
+  applyLang();
+}
+function demoRecords(){
+  return [
+    {id:'d1',stage:'greige',tank:'A1203',color:'#b9a37e',colorName:'胚布',reading:'9.4',note:'',ts:3,photos:[]},
+    {id:'d2',stage:'preDye',tank:'A1203',color:'#1f5fa6',colorName:'寶藍',reading:'7.1',note:'',ts:2,photos:[]},
+    {id:'d3',stage:'postDye',tank:'A1203',color:'#1f5fa6',colorName:'寶藍',reading:'6.2',note:'',ts:1,photos:[]},
+    {id:'d4',stage:'greige',tank:'B0788',color:'#b9a37e',colorName:'',reading:'9.8',note:'',ts:4,photos:[]},
+    {id:'d5',stage:'postDye',tank:'C2210',color:'#8a3f6e',colorName:'',reading:'6.9',note:'',ts:5,photos:[]},
+  ];
+}
+
+window.__app={
+  get state(){return state;}, get lang(){return lang;},
+  tanks, render, setLang,
+  async seed(stage,tank,reading){
+    const c=document.createElement('canvas');c.width=c.height=8;c.getContext('2d').fillRect(0,0,8,8);
+    const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.5));
+    await dbPut({id:uid(),stage,tank,reading,color:'#3a86a8',colorName:'',note:'',ts:Date.now(),photos:[blob]});
+    state.records=await dbAll();render();return state.records.length;
+  },
+  async reload(){state.records=await dbAll();render();return state.records.length;},
+  async wipe(){const all=await dbAll();for(const r of all)await dbDel(r.id);state.records=[];render();return 0;}
+};
+
+if('serviceWorker' in navigator && location.protocol.startsWith('http'))
+  window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+
+boot();
+</script>
+</body>
+</html>

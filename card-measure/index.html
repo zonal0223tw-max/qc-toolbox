@@ -1,0 +1,1047 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>裁片量測台 · Card-Scale Measure</title>
+<meta name="theme-color" content="#fbf8f1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="裁片量測">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.svg">
+<script>
+/* 讀紡織工具站主題 tex_theme：亮/暗 + 主題色，全站同步（同 github.io origin 共用 localStorage） */
+(function(){try{var t=JSON.parse(localStorage.getItem('tex_theme'))||{};var r=document.documentElement;
+  r.setAttribute('data-dark',t.dark?'1':'0');
+  if(t.accent){r.style.setProperty('--terra',t.accent);r.style.setProperty('--terra2',t.accent2||t.accent);}
+  var m=document.querySelector('meta[name=theme-color]');if(m)m.setAttribute('content',t.dark?'#211d17':'#fbf8f1');
+}catch(e){}})();
+window.addEventListener('storage',function(e){if(e.key==='tex_theme')location.reload();});
+</script>
+<!--
+═══════════════════════════════════════════════════════════════════════════
+  裁片量測台 · Card-Scale Pattern Measure
+  ─────────────────────────────────────────────────────────────────────────
+  靈魂：平鋪的衣服是「平面」。放一張信用卡(ISO ID-1 = 85.6×54mm)當已知尺寸，
+        點它四個角 → 解出一個 homography(單應性矩陣)，一魚兩吃：
+          ① 像素→mm 比例尺   ② 透視校正(斜拍也能量準)
+        然後描裁片輪廓，所有真實尺寸(邊長/周長/面積/bbox)由「點座標 × H」湧現，
+        零 hardcode。拖任一個點 → 全部即時重算。
+  定位：手機/平板上的「推估模擬」工具 — QC 平量 / 打版參考，非工業精版。
+  recombine：dye-moisture-log(shrink/deliver/__app) · schema-canvas(pan/zoom)
+             · letterpress(SVG spec-out) · 新寫純 JS homography(新 pattern)
+  零相依、單檔、可離線；?embed=1 = 程序生成封面。
+═══════════════════════════════════════════════════════════════════════════
+-->
+<style>
+  :root{
+    --bg:#f3ede1; --panel:#fbf8f1; --ink:#2c2620; --muted:#9a8f7d;
+    --line:#e4dac7; --terra:#bf5a2f; --terra2:#a64824; --canvas:#16130f;
+    --ok:#4caf7d; --warn:#d99a2b; --bad:#d2543b;
+    --serif:"PingFang TC","Microsoft JhengHei","微軟正黑體","Noto Sans TC",-apple-system,system-ui,sans-serif;
+    --sans:"PingFang TC","Microsoft JhengHei","微軟正黑體","Noto Sans TC",-apple-system,system-ui,"Helvetica Neue",Arial,sans-serif;
+  }
+  /* 深色模式（跟紡織工具站同步）：畫布本就深色，這裡只翻 chrome 表面 */
+  html[data-dark="1"]{ --bg:#15130f; --panel:#211d17; --ink:#f0e9dc; --muted:#998f7d; --line:#3a332a; }
+  html[data-dark="1"] .step,html[data-dark="1"] .btn,html[data-dark="1"] .seg button,
+  html[data-dark="1"] .mini,html[data-dark="1"] .pc{background:#2a251d;color:var(--ink)}
+  html[data-dark="1"] .step b{background:#3a332a;color:var(--muted)}
+  html[data-dark="1"] .seg button{color:var(--muted)}
+  html[data-dark="1"] .edges i{background:#2a251d;color:var(--muted)}
+  html[data-dark="1"] .sheet,html[data-dark="1"] .note{background:#211d17}
+  html[data-dark="1"] .note{color:#c8bca6}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;margin:0}
+  body{color:var(--ink);font-family:var(--sans);background:var(--bg);
+    overflow:hidden;display:flex;flex-direction:column;
+    -webkit-font-smoothing:antialiased;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+
+  /* ── 頂部步驟條 ── */
+  .top{flex:none;background:var(--panel);border-bottom:1px solid var(--line);
+    padding:9px 14px;display:flex;align-items:center;gap:12px}
+  .top .ttl{font:800 16px/1 var(--serif);letter-spacing:.01em;white-space:nowrap}
+  .top .ttl em{color:var(--terra);font-style:normal}
+  .steps{display:flex;gap:6px;margin-left:auto;flex-wrap:wrap}
+  .step{display:flex;align-items:center;gap:6px;font:700 11px var(--sans);color:var(--muted);
+    border:1px solid var(--line);background:#fff;border-radius:20px;padding:5px 11px 5px 6px;cursor:pointer;transition:.13s}
+  .step b{display:inline-flex;width:18px;height:18px;border-radius:50%;align-items:center;justify-content:center;
+    background:#efe6d4;color:var(--muted);font-size:11px}
+  .step.on{color:#fff;background:var(--terra);border-color:var(--terra)}
+  .step.on b{background:rgba(255,255,255,.28);color:#fff}
+  .step.done b{background:var(--ok);color:#fff}
+  .step.lock{opacity:.45;cursor:not-allowed}
+  .help{flex:none;width:28px;height:28px;border-radius:50%;border:1px solid var(--line);background:#fff;
+    font:700 14px var(--serif);color:var(--terra);cursor:pointer}
+
+  /* ── 畫布 ── */
+  .stage{position:relative;flex:1;min-height:0;background:var(--canvas);overflow:hidden;touch-action:none}
+  #cv{position:absolute;inset:0;width:100%;height:100%;display:block}
+
+  /* 載入大鈕（無圖時） */
+  .drop{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;
+    color:#cdbfa8;text-align:center;padding:24px}
+  .drop .ic{font-size:48px;opacity:.8}
+  .drop p{font:500 13px/1.6 var(--sans);max-width:300px;margin:0;color:#9c8f78}
+  .drop .row{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+  .bigbtn{font:700 14px var(--sans);color:#fff;background:var(--terra);border:0;border-radius:14px;
+    padding:14px 22px;cursor:pointer;box-shadow:0 8px 22px rgba(191,90,47,.3)}
+  .bigbtn.ghost{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.3);color:#f0e6d4;box-shadow:none}
+  input[type=file]{display:none}
+
+  /* 浮層提示 */
+  .hint{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);
+    background:rgba(20,17,13,.84);color:#fff;font:600 12.5px/1.4 var(--sans);
+    padding:9px 15px;border-radius:22px;backdrop-filter:blur(6px);max-width:92%;text-align:center;
+    pointer-events:none;transition:.2s}
+  .hint b{color:#ffce8a}
+
+  /* 信心晶片 */
+  .conf{position:absolute;top:12px;right:12px;display:none;align-items:center;gap:7px;
+    background:rgba(251,248,241,.95);border:1px solid var(--line);border-radius:12px;padding:7px 11px;
+    font:700 11px var(--sans);box-shadow:0 6px 18px rgba(60,40,15,.18);cursor:help;max-width:62%}
+  .conf .dot{width:9px;height:9px;border-radius:50%;flex:none;background:var(--ok)}
+  .conf small{font:500 10px var(--sans);color:var(--muted);display:block}
+
+  /* ── 底部面板 ── */
+  .dock{flex:none;background:var(--panel);border-top:1px solid var(--line);
+    max-height:42vh;overflow-y:auto;-webkit-overflow-scrolling:touch}
+  .bar{padding:0}
+  .btn{font:700 12px var(--sans);color:var(--ink);background:#fff;border:1px solid var(--line);border-radius:10px;
+    padding:9px 13px;cursor:pointer;transition:.12s;display:inline-flex;align-items:center;gap:6px}
+  .btn:hover{border-color:var(--terra)}
+  .btn:active{transform:scale(.97)}
+  .btn.p{background:var(--terra);color:#fff;border-color:var(--terra)}
+  .btn.danger{color:var(--bad);border-color:#ecc7bd}
+  .btn:disabled{opacity:.4;cursor:not-allowed;transform:none}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .seg button{font:700 11px var(--sans);border:0;background:#fff;padding:8px 12px;cursor:pointer;color:var(--muted)}
+  .seg button.on{background:var(--terra);color:#fff}
+  .spacer{flex:1}
+
+  /* 結果 */
+  .res{padding:0 12px 12px}
+  .res.empty{display:none}
+  .pieces{display:flex;flex-direction:column;gap:8px}
+  .pc{border:1px solid var(--line);border-radius:12px;background:#fff;overflow:hidden}
+  .pc.act{border-color:var(--terra);box-shadow:0 0 0 2px rgba(191,90,47,.13)}
+  .pc-h{display:flex;align-items:center;gap:9px;padding:9px 12px;cursor:pointer}
+  .pc-sw{width:12px;height:12px;border-radius:3px;flex:none}
+  .pc-nm{font:700 13px var(--serif)}
+  .pc-kv{margin-left:auto;font:600 11px ui-monospace,Menlo,monospace;color:var(--terra);text-align:right}
+  .pc-kv small{color:var(--muted);font-weight:500}
+  .pc-body{padding:0 12px 11px;display:none}
+  .pc.open .pc-body{display:block}
+  .edges{display:flex;flex-wrap:wrap;gap:5px;margin-top:4px}
+  .edges i{font:600 10px ui-monospace,Menlo,monospace;font-style:normal;background:#f3ece0;border-radius:7px;padding:3px 7px;color:#6f6452}
+  .pc-act{display:flex;gap:6px;margin-top:9px}
+  .mini{font:600 10px var(--sans);border:1px solid var(--line);background:#fff;border-radius:8px;padding:5px 9px;cursor:pointer;color:var(--muted)}
+  .mini:hover{border-color:var(--terra);color:var(--terra)}
+
+  .toast{position:fixed;bottom:calc(env(safe-area-inset-bottom) + 16px);left:50%;transform:translateX(-50%);
+    background:#2c2620;color:#fff;font:600 12.5px var(--sans);padding:11px 18px;border-radius:24px;
+    opacity:0;transition:.25s;pointer-events:none;z-index:50;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+  .toast.show{opacity:1}
+
+  /* 說明面板 */
+  .modal{position:fixed;inset:0;background:rgba(20,17,13,.55);display:none;align-items:center;justify-content:center;z-index:60;padding:20px}
+  .modal.show{display:flex}
+  .sheet{background:var(--panel);border-radius:18px;max-width:440px;width:100%;max-height:84vh;overflow-y:auto;
+    padding:22px 22px 18px;box-shadow:0 30px 70px rgba(0,0,0,.4)}
+  .sheet h2{font:800 18px var(--serif);margin:0 0 4px}
+  .sheet h2 em{color:var(--terra);font-style:normal}
+  .sheet .lead{font:500 12px var(--muted);margin:0 0 14px}
+  .sheet ol{margin:0 0 12px;padding-left:20px}
+  .sheet li{font:400 13px/1.7 var(--sans);margin-bottom:3px}
+  .sheet li b{color:var(--terra2)}
+  .note{font:400 12px/1.6 var(--sans);background:#f3ece0;border-left:3px solid var(--terra);border-radius:0 8px 8px 0;padding:10px 13px;margin:12px 0 0;color:#6f6452}
+  .sheet .x{display:block;width:100%;margin-top:16px;font:700 13px var(--sans);color:#fff;background:var(--terra);border:0;border-radius:12px;padding:12px;cursor:pointer}
+
+  /* 放大鏡 loupe（手指處放大 + 十字準心） */
+  .loupe{position:absolute;top:10px;width:120px;height:120px;border-radius:50%;overflow:hidden;
+    border:3px solid var(--terra);box-shadow:0 8px 24px rgba(0,0,0,.45);display:none;z-index:20;pointer-events:none;background:#16130f}
+  .loupe canvas{position:absolute;inset:0;width:100%;height:100%}
+  .loupe .cx{position:absolute;left:50%;top:50%;width:24px;height:24px;transform:translate(-50%,-50%)}
+  .loupe .cx::before,.loupe .cx::after{content:'';position:absolute;background:var(--terra);opacity:.9}
+  .loupe .cx::before{left:50%;top:0;width:2px;height:100%;transform:translateX(-50%)}
+  .loupe .cx::after{top:50%;left:0;height:2px;width:100%;transform:translateY(-50%)}
+
+  /* 對齊拍攝 overlay（相機預覽 + 水平儀） */
+  .cam{position:fixed;inset:0;z-index:80;background:#000;display:none;flex-direction:column}
+  .cam.on{display:flex}
+  .cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  .cam .camtop{position:relative;z-index:2;display:flex;justify-content:space-between;align-items:center;
+    padding:calc(env(safe-area-inset-top) + 12px) 16px 12px;color:#fff;background:linear-gradient(#000a,transparent)}
+  .cam .camtop .t{font:700 14px var(--sans)}
+  .cam .camx{width:36px;height:36px;border-radius:50%;border:1px solid #ffffff66;background:#00000066;color:#fff;font-size:17px;cursor:pointer}
+  .cam .lvlwrap{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none}
+  .cam .target{position:relative;width:200px;height:200px;border-radius:50%;border:2px solid #ffffff55;display:flex;align-items:center;justify-content:center;transition:border-color .15s}
+  .cam .target .ring{position:absolute;width:60px;height:60px;border-radius:50%;border:2px dashed #ffffff88}
+  .cam .target .bub{position:absolute;width:38px;height:38px;border-radius:50%;background:#ffffffcc;box-shadow:0 0 14px #ffffff88;transition:background .15s}
+  .cam.level .target{border-color:#4caf7d}
+  .cam.level .target .bub{background:#4caf7d}
+  .cam .lvltext{position:absolute;bottom:32%;font:700 14px var(--sans);color:#fff;text-shadow:0 1px 4px #000;background:#00000066;padding:6px 14px;border-radius:18px}
+  .cam .camhint{position:absolute;bottom:calc(env(safe-area-inset-bottom) + 116px);left:0;right:0;text-align:center;font:500 12px var(--sans);color:#fff;text-shadow:0 1px 4px #000;padding:0 30px}
+  .cam .shutter{position:absolute;bottom:calc(env(safe-area-inset-bottom) + 28px);left:50%;transform:translateX(-50%);z-index:3;width:74px;height:74px;border-radius:50%;border:5px solid #fff;background:#ffffff33;cursor:pointer;transition:.15s}
+  .cam.level .shutter{background:#4caf7d;border-color:#cdebd9}
+  .cam .shutter:active{transform:translateX(-50%) scale(.92)}
+
+  /* 重做底部：主操作 CTA + 小工具列 + 乾淨結果卡 */
+  .barP{display:flex;gap:8px;align-items:stretch;padding:10px 12px 6px}
+  .barU{display:flex;gap:6px;align-items:center;padding:0 12px 10px;flex-wrap:wrap}
+  .cta{flex:1;min-height:48px;font:800 15px var(--sans);color:#fff;background:var(--terra);border:0;border-radius:13px;padding:0 14px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;box-shadow:0 6px 16px rgba(191,90,47,.26)}
+  .cta:active{transform:scale(.98)}
+  .cta.ok{background:var(--ok);box-shadow:0 6px 16px rgba(76,175,125,.26)}
+  .cta.sec{flex:0 0 auto;background:var(--panel);color:var(--ink);border:1px solid var(--line);box-shadow:none;font:700 13px var(--sans);padding:0 16px}
+  .cta:disabled{background:var(--line);color:var(--muted);box-shadow:none;cursor:default}
+  .segS{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+  .segS button{font:700 11px var(--sans);border:0;background:var(--panel);padding:8px 12px;cursor:pointer;color:var(--muted)}
+  .segS button.on{background:var(--terra);color:#fff}
+  .sbtn{font:600 11px var(--sans);background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:8px 11px;cursor:pointer;color:var(--muted)}
+  .sbtn:active{transform:scale(.96)}
+  .sbtn:disabled{opacity:.4;cursor:default}
+  .sbtn.danger{color:var(--bad);border-color:#ecc7bd}
+  .pc.act{border-color:var(--terra);box-shadow:0 0 0 2px rgba(191,90,47,.13)}
+  .pc-sp{flex:1}
+  .pc-badge{font:700 9px var(--sans);color:var(--terra);background:color-mix(in srgb,var(--terra) 14%,transparent);border-radius:10px;padding:2px 8px}
+  .pc-del{border:0;background:transparent;color:var(--muted);font-size:13px;cursor:pointer;padding:4px 2px;margin-left:4px}
+  .pc-stats{display:flex;gap:6px;padding:0 12px 10px}
+  .pc-stats div{flex:1;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:7px 4px;text-align:center}
+  .pc-stats b{display:block;font:800 13px var(--sans);color:var(--ink);line-height:1.2}
+  .pc-stats small{font:500 9px var(--sans);color:var(--muted)}
+  .pc-edges{padding:0 12px 11px}
+  .pc-edges summary{font:600 11px var(--sans);color:var(--terra);cursor:pointer;list-style:none;outline:none}
+  .pc-edges summary::-webkit-details-marker{display:none}
+  .pc-edges .edges{margin-top:8px}
+  .pom{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:0 12px 11px}
+  .pom div{background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:7px 3px;text-align:center}
+  .pom b{display:block;font:800 12.5px var(--sans);color:var(--ink);line-height:1.15}
+  .pom small{font:500 9px var(--sans);color:var(--muted)}
+  @media(max-width:360px){.pom{grid-template-columns:repeat(3,1fr)}}
+  html[data-dark="1"] .cta.sec,html[data-dark="1"] .sbtn,html[data-dark="1"] .segS button{background:#2a251d;color:var(--ink)}
+  html[data-dark="1"] .segS button{color:var(--muted)}
+  html[data-dark="1"] .pc-stats div,html[data-dark="1"] .pom div{background:#1c1813}
+
+  body.embed .top,body.embed .dock,body.embed .hint,body.embed .conf,body.embed .drop{display:none!important}
+</style>
+</head>
+<body>
+
+  <div class="top">
+    <div class="ttl">裁片<em>量測台</em></div>
+    <div class="steps" id="steps">
+      <div class="step on" data-step="1"><b>1</b>載入</div>
+      <div class="step lock" data-step="2"><b>2</b>信用卡定標</div>
+      <div class="step lock" data-step="3"><b>3</b>描裁片</div>
+    </div>
+    <button class="help" id="helpBtn" title="說明">?</button>
+  </div>
+
+  <div class="stage" id="stage">
+    <canvas id="cv"></canvas>
+    <div class="drop" id="drop">
+      <div class="ic">👕📐</div>
+      <p>把衣服平鋪、旁邊放一張<b>信用卡</b>當比例尺，從正上方拍一張照片載入。</p>
+      <div class="row">
+        <button class="bigbtn" id="bLevelCam">📷 對齊拍攝</button>
+        <button class="bigbtn ghost" id="bPick">＋ 載入照片</button>
+      </div>
+    </div>
+    <div class="hint" id="hint"></div>
+    <div class="conf" id="conf" title="">
+      <span class="dot" id="confDot"></span>
+      <span><span id="confTxt">—</span><small id="confSub"></small></span>
+    </div>
+    <input type="file" accept="image/*" id="fPick">
+    <input type="file" accept="image/*" capture="environment" id="fCam">
+    <div class="loupe" id="loupe"><canvas id="loupeCv" width="240" height="240"></canvas><div class="cx"></div></div>
+  </div>
+
+  <div class="dock">
+    <div class="bar" id="bar"></div>
+    <div class="res empty" id="res"><div class="pieces" id="pieces"></div></div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <!-- 對齊拍攝：相機預覽 + 水平儀引導 -->
+  <div class="cam" id="cam">
+    <video id="camVid" playsinline muted autoplay></video>
+    <div class="camtop"><span class="t">對齊拍攝 · 鏡頭與衣服平行</span><button class="camx" id="camClose" aria-label="關閉">✕</button></div>
+    <div class="lvlwrap">
+      <div class="target" id="lvlTarget"><div class="ring"></div><div class="bub" id="lvlBub"></div></div>
+      <div class="lvltext" id="lvlText">把手機放平、與桌面平行</div>
+    </div>
+    <div class="camhint">衣服平鋪、信用卡一起入鏡 · 準心對中變綠最準</div>
+    <button class="shutter" id="camShoot" aria-label="拍攝"></button>
+  </div>
+
+  <div class="modal" id="modal">
+    <div class="sheet">
+      <h2>裁片<em>量測台</em> · 怎麼用</h2>
+      <p class="lead">平面 + 一張信用卡 = 不用 LiDAR 也能量真實尺寸</p>
+      <ol>
+        <li><b>載入</b>：衣服平鋪，旁邊放一張信用卡，盡量從正上方拍。</li>
+        <li><b>信用卡定標</b>：沿卡邊<b>順時針</b>點四個角。系統用 85.6×54mm 解出比例尺＋透視校正。</li>
+        <li><b>描裁片</b>：沿裁片輪廓點頂點，回到起點封閉。周長／面積／各邊長即時算出。</li>
+        <li><b>核對／匯出</b>：可點兩個已知距離核對精度；匯出 SVG(原寸可印)或量測 JSON。</li>
+      </ol>
+      <p style="font:600 12px var(--sans);margin:14px 0 4px;color:var(--ink)">手勢</p>
+      <ol style="padding-left:20px">
+        <li><b>單指點/拖</b> = 放一個點或微調；手指處會浮<b>放大鏡</b>看準，放開才落點。</li>
+        <li><b>雙指</b> = 平移畫面 / 縮放看細節。</li>
+        <li><b>對齊拍攝</b>：用內建相機拍時，準心對中變綠＝手機與衣服平行，拍出來最準。</li>
+      </ol>
+      <div class="note">這是<b>推估模擬</b>工具：手機鏡頭畸變、衣服厚度皺褶、布料延展都會帶進誤差，信用卡離裁片越遠誤差越大。適合 QC 平量、打版參考、估尺寸；要做正式工業版仍需人工校版。右上角「信心」晶片會把比例一致性攤給你看。</div>
+      <button class="x" id="closeHelp">開始量</button>
+    </div>
+  </div>
+
+<script>
+/* ════════════════════ 0 · 常數 / DOM ════════════════════ */
+const CARD_W=85.6, CARD_H=54.0;     // ISO/IEC 7810 ID-1 (mm)
+const HIT=17, TAP=8;                // 螢幕 px：命中半徑 / 點擊位移閾值
+const PALETTE=['#bf5a2f','#2f6a6a','#7c5cf0','#c98f3a','#3a6ea5','#4caf7d','#b5311f','#a96f33'];
+const EMBED=new URLSearchParams(location.search).has('embed');
+const $=s=>document.querySelector(s);
+const cv=$('#cv'), stage=$('#stage'), ctx=cv.getContext('2d');
+
+/* ════════════════════ 1 · STATE（唯一真相源）════════════════════ */
+const S={
+  img:null, imgW:0, imgH:0,
+  cam:{x:0,y:0,k:1},
+  step:1, mode:'card',
+  card:[],                 // 影像座標 4 角
+  H:null, scaleCard:1,     // homography(影像→mm) + 卡處 mm/px
+  pieces:[],               // [{pts:[影像座標], closed, color}]
+  active:0,
+  verify:[],               // 兩點核對
+  tmpl:null,               // 款式模板 {garment, pts:{id:[x,y]影像座標}}（右半+中軸，左半鏡像算）
+  unit:'cm',
+};
+
+/* ════════════════════ 2 · 畫布 / DPR / 座標 ════════════════════ */
+let DPR=Math.min(window.devicePixelRatio||1, 2.5);
+function resize(){
+  DPR=Math.min(window.devicePixelRatio||1, 2.5);
+  const r=stage.getBoundingClientRect();
+  cv.width=Math.round(r.width*DPR); cv.height=Math.round(r.height*DPR);
+  render();
+}
+const vw=()=>cv.width/DPR, vh=()=>cv.height/DPR;
+// 影像座標 → 螢幕(CSS px)
+const i2s=(x,y)=>[x*S.cam.k+S.cam.x, y*S.cam.k+S.cam.y];
+// 螢幕 → 影像
+const s2i=(sx,sy)=>[(sx-S.cam.x)/S.cam.k, (sy-S.cam.y)/S.cam.k];
+
+function fitView(){
+  if(!S.img)return;
+  const k=Math.min(vw()/S.imgW, vh()/S.imgH)*0.94;
+  S.cam.k=k; S.cam.x=(vw()-S.imgW*k)/2; S.cam.y=(vh()-S.imgH*k)/2;
+}
+
+/* ════════════════════ 3 · HOMOGRAPHY（純 JS DLT 4 點）════════════════════
+   解 8×8 線性系統求 H(h33=1)，把影像像素點映射到信用卡所在的真實 mm 平面。
+   一個輸入(卡四角)同時湧現「比例尺」＋「透視校正」。 */
+function solveLinear(A,b){            // 高斯消去（部分樞軸），n=8
+  const n=b.length, M=A.map((r,i)=>r.concat(b[i]));
+  for(let c=0;c<n;c++){
+    let p=c; for(let r=c+1;r<n;r++) if(Math.abs(M[r][c])>Math.abs(M[p][c])) p=r;
+    if(Math.abs(M[p][c])<1e-12) return null;
+    [M[c],M[p]]=[M[p],M[c]];
+    for(let r=0;r<n;r++){ if(r===c)continue; const f=M[r][c]/M[c][c];
+      for(let k=c;k<=n;k++) M[r][k]-=f*M[c][k]; }
+  }
+  return M.map((r,i)=>r[n]/r[i]);
+}
+function computeH(src,dst){           // src=影像 4 點, dst=mm 4 點
+  const A=[],b=[];
+  for(let i=0;i<4;i++){
+    const [x,y]=src[i], [u,v]=dst[i];
+    A.push([x,y,1,0,0,0,-u*x,-u*y]); b.push(u);
+    A.push([0,0,0,x,y,1,-v*x,-v*y]); b.push(v);
+  }
+  const h=solveLinear(A,b); if(!h)return null;
+  return [[h[0],h[1],h[2]],[h[3],h[4],h[5]],[h[6],h[7],1]];
+}
+function applyH(H,x,y){               // 影像點 → mm
+  const d=H[2][0]*x+H[2][1]*y+1;
+  return [(H[0][0]*x+H[0][1]*y+H[0][2])/d, (H[1][0]*x+H[1][1]*y+H[1][2])/d];
+}
+// 局部線性比例 mm/px（H 在 (x,y) 的 Jacobian 行列式平方根）— 給信心指標用
+function localScale(H,x,y){
+  const D=H[2][0]*x+H[2][1]*y+1;
+  const u=(H[0][0]*x+H[0][1]*y+H[0][2])/D, v=(H[1][0]*x+H[1][1]*y+H[1][2])/D;
+  const ux=(H[0][0]-u*H[2][0])/D, uy=(H[0][1]-u*H[2][1])/D;
+  const vx=(H[1][0]-v*H[2][0])/D, vy=(H[1][1]-v*H[2][1])/D;
+  return Math.sqrt(Math.abs(ux*vy-uy*vx));
+}
+function centroid(pts){let x=0,y=0;for(const p of pts){x+=p[0];y+=p[1];}return [x/pts.length,y/pts.length];}
+
+/* 卡四角→mm：自動判長短邊(免管直放橫放)、解 H、設比例尺 */
+function calibrate(){
+  if(S.card.length<4){ S.H=null; return; }
+  const p=S.card;
+  const e01=Math.hypot(p[1][0]-p[0][0],p[1][1]-p[0][1]);
+  const e12=Math.hypot(p[2][0]-p[1][0],p[2][1]-p[1][1]);
+  const long01=e01>=e12;
+  const A=long01?CARD_W:CARD_H, B=long01?CARD_H:CARD_W;   // p0→p1 邊長
+  const dst=[[0,0],[A,0],[A,B],[0,B]];
+  S.H=computeH(p,dst);
+  if(S.H){ const c=centroid(p); S.scaleCard=localScale(S.H,c[0],c[1]); }
+}
+
+/* ════════════════════ 4 · 量測（mm 全由 H 湧現，零 hardcode；支援弧形邊）════════════════════ */
+// 二次貝茲：控制點讓曲線在 t=0.5 通過使用者拖的「穿越點」M
+const qctrl=(a,m,b)=>[2*m[0]-(a[0]+b[0])/2, 2*m[1]-(a[1]+b[1])/2];
+const qbez=(a,c,b,t)=>{const u=1-t;return [u*u*a[0]+2*u*t*c[0]+t*t*b[0], u*u*a[1]+2*u*t*c[1]+t*t*b[1]];};
+// 第 i 條邊的「穿越點」(影像座標)：有彎就回 bend[i]，沒彎就回中點
+function edgeThru(pc,i){ const P0=pc.pts[i],P2=pc.pts[(i+1)%pc.pts.length],b=pc.bend&&pc.bend[i]; return b||[(P0[0]+P2[0])/2,(P0[1]+P2[1])/2]; }
+function measure(piece){
+  if(!S.H||piece.pts.length<2) return null;
+  const n=piece.pts.length, closed=piece.closed, lim=closed?n:n-1;
+  const vmm=piece.pts.map(p=>applyH(S.H,p[0],p[1]));   // 頂點 mm（centroid/標籤/JSON 用）
+  const edges=[], curved=[]; let per=0; const dense=[]; // dense=mm 取樣輪廓（面積/bbox/SVG）
+  for(let i=0;i<lim;i++){
+    const P0=piece.pts[i], P2=piece.pts[(i+1)%n], b=piece.bend&&piece.bend[i];
+    let samp;                                            // 影像座標取樣（含兩端）
+    if(b){ const C=qctrl(P0,b,P2), N=18, a=[]; for(let t=0;t<=N;t++)a.push(qbez(P0,C,P2,t/N)); samp=a; }
+    else samp=[P0,P2];
+    curved.push(!!b);
+    const smm=samp.map(p=>applyH(S.H,p[0],p[1]));
+    let L=0; for(let k=1;k<smm.length;k++)L+=Math.hypot(smm[k][0]-smm[k-1][0],smm[k][1]-smm[k-1][1]);
+    edges.push(L); per+=L;
+    for(let k=0;k<smm.length-1;k++)dense.push(smm[k]);   // 不含該段終點（接下段起點）
+  }
+  if(!closed&&lim>0) dense.push(vmm[n-1]);               // 開放：補最後一個頂點
+  let area=0;
+  if(closed&&dense.length>=3){ for(let i=0;i<dense.length;i++){const a=dense[i],c=dense[(i+1)%dense.length];area+=a[0]*c[1]-c[0]*a[1];} area=Math.abs(area)/2; }
+  const xs=dense.map(m=>m[0]), ys=dense.map(m=>m[1]);
+  const bbox={w:Math.max(...xs)-Math.min(...xs), h:Math.max(...ys)-Math.min(...ys)};
+  return {mm:vmm,dense,edges,curved,perimeter:per,area,bbox,closed};
+}
+
+/* ════════════════════ 5 · 單位格式 ════════════════════ */
+function fmtLen(mm){ return S.unit==='cm' ? (mm/10).toFixed(1)+' cm' : Math.round(mm)+' mm'; }
+function fmtArea(mm2){ return S.unit==='cm' ? (mm2/100).toFixed(1)+' cm²' : Math.round(mm2)+' mm²'; }
+
+/* ════════════════════ 6 · RENDER（事件驅動，無 rAF loop）════════════════════ */
+function render(){
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.fillStyle=getComputedStyle(document.documentElement).getPropertyValue('--canvas')||'#16130f';
+  ctx.fillRect(0,0,cv.width,cv.height);
+  if(EMBED){ drawDemo(); return; }
+  if(!S.img) return;
+
+  // 照片（套相機變換）
+  ctx.setTransform(DPR*S.cam.k,0,0,DPR*S.cam.k, DPR*S.cam.x, DPR*S.cam.y);
+  ctx.imageSmoothingQuality='high';
+  ctx.drawImage(S.img,0,0);
+
+  // 疊層（螢幕座標，線寬恆定）
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  drawCard();
+  S.pieces.forEach((pc,i)=>drawPiece(pc,i===S.active));
+  drawTmpl();
+  drawVerify();
+}
+function poly(pts,close){ ctx.beginPath();
+  pts.forEach((p,i)=>{const[x,y]=i2s(p[0],p[1]);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+  if(close)ctx.closePath(); }
+function handle(p,fill,r=6){ const[x,y]=i2s(p[0],p[1]);
+  ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fillStyle=fill;ctx.fill();
+  ctx.lineWidth=2;ctx.strokeStyle='#fff';ctx.stroke(); }
+function chip(x,y,txt,bg){
+  ctx.font='600 11px '+getCSS('--sans'); const w=ctx.measureText(txt).width+12;
+  ctx.fillStyle=bg||'rgba(20,17,13,.82)';
+  roundRect(x-w/2,y-9,w,18,5);ctx.fill();
+  ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(txt,x,y+.5);
+}
+function roundRect(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function getCSS(v){return getComputedStyle(document.documentElement).getPropertyValue(v)||'sans-serif';}
+
+function drawCard(){
+  if(!S.card.length)return;
+  const done=S.card.length>=4;
+  if(S.card.length>=2){ poly(S.card,done);
+    ctx.lineWidth=2;ctx.setLineDash([7,5]);ctx.strokeStyle=done?'#ffce8a':'rgba(255,206,138,.7)';ctx.stroke();ctx.setLineDash([]); }
+  if(done){ const c=centroid(S.card),[cx,cy]=i2s(c[0],c[1]); chip(cx,cy,'信用卡 85.6×54','rgba(191,90,47,.9)'); }
+  S.card.forEach((p,i)=>{ handle(p,'#ffce8a',done?5:6);
+    if(!done){const[x,y]=i2s(p[0],p[1]);chip(x,y-15,String(i+1),'rgba(20,17,13,.82)');} });
+}
+function piecePath(pc){               // 描裁片路徑（直線 lineTo / 弧形 quadraticCurveTo）
+  const n=pc.pts.length, lim=pc.closed?n:n-1;
+  ctx.beginPath(); const[sx,sy]=i2s(pc.pts[0][0],pc.pts[0][1]); ctx.moveTo(sx,sy);
+  for(let i=0;i<lim;i++){ const P0=pc.pts[i],P2=pc.pts[(i+1)%n],b=pc.bend&&pc.bend[i]; const[ex,ey]=i2s(P2[0],P2[1]);
+    if(b){ const C=qctrl(P0,b,P2),[cx,cy]=i2s(C[0],C[1]); ctx.quadraticCurveTo(cx,cy,ex,ey); }
+    else ctx.lineTo(ex,ey); }
+  if(pc.closed)ctx.closePath();
+}
+function drawPiece(pc,act){
+  if(!pc.pts.length)return;
+  piecePath(pc);
+  ctx.lineWidth=act?2.5:2;ctx.strokeStyle=pc.color;
+  if(pc.closed){ ctx.globalAlpha=act?.16:.09;ctx.fillStyle=pc.color;ctx.fill();ctx.globalAlpha=1; }
+  ctx.stroke();
+  const m=measure(pc);
+  // 邊長標籤（作用中裁片，標在穿越點上方避免壓到 handle）
+  if(act&&m){ const lim=pc.closed?pc.pts.length:pc.pts.length-1;
+    for(let i=0;i<lim;i++){ const M=edgeThru(pc,i),[mx,my]=i2s(M[0],M[1]);
+      chip(mx,my-15,fmtLen(m.edges[i]),pc.color+'e6'); } }
+  if(pc.closed&&m&&act){ const c=centroid(pc.pts),[cx,cy]=i2s(c[0],c[1]); chip(cx,cy,fmtArea(m.area),'rgba(20,17,13,.86)'); }
+  if(act){
+    pc.pts.forEach(p=>handle(p,pc.color,5.5));                         // 頂點：實心
+    if(pc.closed) for(let i=0;i<pc.pts.length;i++){                    // 邊穿越點：空心環，拖它把邊彎成弧
+      const M=edgeThru(pc,i),[hx,hy]=i2s(M[0],M[1]);
+      ctx.beginPath();ctx.arc(hx,hy,5,0,7);ctx.fillStyle='#fff';ctx.fill();ctx.lineWidth=2.5;ctx.strokeStyle=pc.color;ctx.stroke();
+    }
+  }
+}
+function drawVerify(){
+  if(S.verify.length<1)return;
+  if(S.verify.length===2){ poly(S.verify,false);
+    ctx.lineWidth=2.5;ctx.strokeStyle='#3a6ea5';ctx.setLineDash([2,4]);ctx.stroke();ctx.setLineDash([]);
+    const m=S.H?Math.hypot(...(()=>{const a=applyH(S.H,...S.verify[0]),b=applyH(S.H,...S.verify[1]);return[b[0]-a[0],b[1]-a[1]];})()):0;
+    const c=centroid(S.verify),[cx,cy]=i2s(c[0],c[1]); chip(cx,cy-14,'核對 '+fmtLen(m),'rgba(58,110,165,.92)'); }
+  S.verify.forEach(p=>handle(p,'#3a6ea5',5.5));
+}
+
+/* ════════════════════ 7 · 信心指標（誠實的精度提示）════════════════════ */
+function updateConf(){
+  const el=$('#conf');
+  if(!S.H){ el.style.display='none'; return; }
+  el.style.display='flex';
+  // 卡佔畫面比例
+  const xs=S.card.map(p=>p[0]),ys=S.card.map(p=>p[1]);
+  const cardSpan=Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys));
+  const frac=cardSpan/Math.max(S.imgW,S.imgH);
+  // 比例一致性：卡處 vs 裁片處 mm/px
+  let ratio=1;
+  const pc=S.pieces[S.active];
+  if(pc&&pc.pts.length){ const c=centroid(pc.pts); ratio=localScale(S.H,c[0],c[1])/S.scaleCard; }
+  const diverge=Math.abs(Math.log(ratio));   // 0 = 完全一致
+  let lvl=2, msg='高';                         // 2 綠 / 1 黃 / 0 紅
+  if(frac<0.10||diverge>0.22){lvl=0;msg='低';}
+  else if(frac<0.18||diverge>0.10){lvl=1;msg='中';}
+  const col=['var(--bad)','var(--warn)','var(--ok)'][lvl];
+  $('#confDot').style.background=col;
+  $('#confTxt').textContent='信心 '+msg;
+  $('#confSub').textContent='卡佔畫面 '+(frac*100).toFixed(0)+'%';
+  el.title=`信心是「推估可靠度」的粗略提示，非誤差保證：\n· 卡佔畫面 ${(frac*100).toFixed(0)}%（越大越準，建議>18%）\n· 卡↔裁片比例差 ${(Math.abs(ratio-1)*100).toFixed(0)}%（越小越準）\n卡離裁片越遠、拍得越斜，外推誤差越大。可用「核對距離」實測校正。`;
+}
+
+/* ════════════════════ 8 · 互動（Pointer：點/拖點/平移/雙指縮放）════════════════════ */
+const ptrs=new Map(); let gesture=null, pinch=null;
+const LZ=2.6, LDSP=120;               // 放大鏡：放大倍率、顯示直徑(CSS px)
+function hitVertex(sx,sy){            // 命中可拖點（卡角優先，再作用中裁片/核對點）
+  const test=(arr)=>{for(let i=0;i<arr.length;i++){const[x,y]=i2s(arr[i][0],arr[i][1]);if(Math.hypot(x-sx,y-sy)<=HIT)return i;}return -1;};
+  let i=test(S.card); if(i>=0)return{arr:S.card,idx:i,kind:'card'};
+  const pc=S.pieces[S.active]; if(pc){i=test(pc.pts);if(i>=0)return{arr:pc.pts,idx:i,kind:'piece'};}
+  if(S.mode==='verify'){i=test(S.verify);if(i>=0)return{arr:S.verify,idx:i,kind:'verify'};}
+  return null;
+}
+function startPoint(ip){              // 依模式新增一個「暫定點」，回傳 {arr,idx,kind,isNew}
+  if(S.mode==='card'){ if(S.card.length>=4){toast('卡已四角，拖角微調或按重設卡');return null;} S.card.push(ip); return{arr:S.card,idx:S.card.length-1,kind:'card',isNew:true}; }
+  if(S.mode==='trace'){ let pc=S.pieces[S.active];
+    if(pc&&pc.closed) return null;                       // 已封閉：不再誤加點，先按「描下一片」
+    if(!pc){ newPiece(); pc=S.pieces[S.active]; }
+    pc.pts.push(ip); return{arr:pc.pts,idx:pc.pts.length-1,kind:'piece',isNew:true}; }
+  if(S.mode==='verify'){ if(S.verify.length>=2)S.verify=[]; S.verify.push(ip); return{arr:S.verify,idx:S.verify.length-1,kind:'verify',isNew:true}; }
+  return null;
+}
+function hitBend(sx,sy){              // 命中作用中「已封閉」裁片的邊穿越點 → 拖它把邊彎成弧
+  const pc=S.pieces[S.active]; if(!pc||!pc.closed||S.mode!=='trace')return null;
+  for(let i=0;i<pc.pts.length;i++){ const M=edgeThru(pc,i),[x,y]=i2s(M[0],M[1]);
+    if(Math.hypot(x-sx,y-sy)<=HIT)return {kind:'bend',pc,i}; }
+  return null;
+}
+function setBend(pc,i,sx,sy){         // 拖穿越點 → 彎；拖回直線中點 → 變回直線
+  if(!pc.bend)pc.bend=[];
+  const P0=pc.pts[i],P2=pc.pts[(i+1)%pc.pts.length],mid=[(P0[0]+P2[0])/2,(P0[1]+P2[1])/2],[mx,my]=i2s(mid[0],mid[1]);
+  pc.bend[i]=(Math.hypot(mx-sx,my-sy)<8)?null:s2i(sx,sy);
+}
+const rectXY=e=>{const r=stage.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];};
+
+stage.addEventListener('pointerdown',e=>{
+  if(!S.img||EMBED)return;
+  stage.setPointerCapture(e.pointerId);
+  ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(ptrs.size===2){                  // 第二指落下 → 還原第一指剛動到的點，進雙指平移/縮放（縮放永不改幾何）
+    if(gesture){ const v=gesture.vtx;
+      if(gesture.kind==='place'&&v&&v.isNew){ v.arr.splice(v.idx,1); if(v.kind==='card')calibrate(); }
+      else if(gesture.kind==='drag'&&v){
+        if(v.kind==='bend'){ if(!v.pc.bend)v.pc.bend=[]; v.pc.bend[v.i]=gesture.orig; }
+        else if(v.kind==='tmpl'){ S.tmpl.pts[v.id]=gesture.orig; }
+        else { v.arr[v.idx]=gesture.orig; if(v.kind==='card')calibrate(); }
+      }
+    }
+    gesture=null; hideLoupe(); const a=[...ptrs.values()];
+    pinch={d:dist(a[0],a[1]),mx:(a[0].x+a[1].x)/2,my:(a[0].y+a[1].y)/2,k:S.cam.k,cx:S.cam.x,cy:S.cam.y}; refresh(); return; }
+  const [sx,sy]=rectXY(e), hit=(S.mode==='template')?(hitCard(sx,sy)||hitTmpl(sx,sy)):(hitVertex(sx,sy)||hitBend(sx,sy)), isTouch=e.pointerType!=='mouse';
+  if(hit){ const orig = hit.kind==='bend' ? ((hit.pc.bend&&hit.pc.bend[hit.i])?hit.pc.bend[hit.i].slice():null)
+                      : hit.kind==='tmpl' ? S.tmpl.pts[hit.id].slice()
+                      : hit.arr[hit.idx].slice();
+    gesture={kind:'drag',vtx:hit,isTouch,orig}; if(isTouch)showLoupe(sx,sy); }
+  else if(isTouch){ const v=startPoint(s2i(sx,sy)); if(v){gesture={kind:'place',vtx:v,isTouch:true};refresh();showLoupe(sx,sy);} else gesture=null; }
+  else { gesture={kind:'pan',start:{x:e.clientX,y:e.clientY},cx:S.cam.x,cy:S.cam.y,moved:false}; }   // 滑鼠：拖空白平移、點放開加點
+});
+stage.addEventListener('pointermove',e=>{
+  if(!ptrs.has(e.pointerId))return;
+  ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pinch&&ptrs.size>=2){ const a=[...ptrs.values()]; const d=dist(a[0],a[1]),mx=(a[0].x+a[1].x)/2,my=(a[0].y+a[1].y)/2;
+    const r=stage.getBoundingClientRect(); const f=d/pinch.d;
+    const wx=(pinch.mx-r.left-pinch.cx)/pinch.k, wy=(pinch.my-r.top-pinch.cy)/pinch.k;
+    S.cam.k=clamp(pinch.k*f,0.08,12);
+    S.cam.x=(mx-r.left)-wx*S.cam.k; S.cam.y=(my-r.top)-wy*S.cam.k; render(); return; }
+  if(!gesture)return;
+  const [sx,sy]=rectXY(e);
+  if(gesture.kind==='place'||gesture.kind==='drag'){
+    const v=gesture.vtx;
+    if(v.kind==='bend'){ setBend(v.pc,v.i,sx,sy); }
+    else if(v.kind==='tmpl'){ S.tmpl.pts[v.id]=s2i(sx,sy); }
+    else { v.arr[v.idx]=s2i(sx,sy); if(v.kind==='card')calibrate(); }
+    refresh(); if(gesture.isTouch)showLoupe(sx,sy);
+  }else if(gesture.kind==='pan'){
+    const dx=e.clientX-gesture.start.x, dy=e.clientY-gesture.start.y;
+    if(!gesture.moved&&Math.hypot(dx,dy)>TAP)gesture.moved=true;
+    if(gesture.moved){ S.cam.x=gesture.cx+dx; S.cam.y=gesture.cy+dy; render(); }
+  }
+});
+function endPtr(e){
+  if(!ptrs.has(e.pointerId))return;
+  if(gesture){
+    if(gesture.kind==='place') finalizePoint(gesture.vtx, rectXY(e));
+    else if(gesture.kind==='pan' && !gesture.moved){ const[sx,sy]=rectXY(e); tap(sx,sy); }
+  }
+  hideLoupe();
+  ptrs.delete(e.pointerId);
+  if(ptrs.size<2)pinch=null;
+  if(ptrs.size===0)gesture=null;
+}
+stage.addEventListener('pointerup',endPtr);
+stage.addEventListener('pointercancel',endPtr);
+stage.addEventListener('wheel',e=>{ if(!S.img||EMBED)return; e.preventDefault();
+  const [mx,my]=rectXY(e);
+  const wx=(mx-S.cam.x)/S.cam.k, wy=(my-S.cam.y)/S.cam.k;
+  S.cam.k=clamp(S.cam.k*(e.deltaY<0?1.12:1/1.12),0.08,12);
+  S.cam.x=mx-wx*S.cam.k; S.cam.y=my-wy*S.cam.k; render();
+},{passive:false});
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+function finalizePoint(v,scr){        // 放/拖完一個點的收尾：trace 封閉、card 滿四角定標
+  if(v.kind==='piece'){ const pc=S.pieces[S.active];
+    if(v.isNew && pc.pts.length>=4){ const[fx,fy]=i2s(pc.pts[0][0],pc.pts[0][1]);
+      if(Math.hypot(fx-scr[0],fy-scr[1])<=HIT*1.7){ pc.pts.pop(); pc.closed=true; toast('裁片已封閉'); } }
+  }else if(v.kind==='card'){
+    if(S.card.length===4){ calibrate(); if(S.H){ go(3); toast('定標完成！開始描裁片'); } else toast('四角太接近，請重設卡'); }
+  }
+  refresh();
+}
+function showLoupe(sx,sy){            // 放大鏡：把主畫布手指周邊放大 blit + 十字準心
+  const el=$('#loupe'); if(!el)return; el.style.display='block';
+  el.style.left=(sx<vw()/2 ? vw()-LDSP-12 : 12)+'px';
+  const lc=$('#loupeCv'), g=lc.getContext('2d'); g.setTransform(1,0,0,1,0,0); g.clearRect(0,0,lc.width,lc.height);
+  const srcCSS=LDSP/LZ;
+  try{ g.drawImage(cv,(sx-srcCSS/2)*DPR,(sy-srcCSS/2)*DPR,srcCSS*DPR,srcCSS*DPR,0,0,lc.width,lc.height); }catch(e){}
+}
+function hideLoupe(){ const el=$('#loupe'); if(el)el.style.display='none'; }
+
+function tap(sx,sy){                  // 滑鼠點擊加點（觸控走 place 流程）
+  const ip=s2i(sx,sy);
+  if(S.mode==='card'){
+    if(S.card.length>=4){ toast('卡已四角，拖角微調或按重設卡'); return; }
+    S.card.push(ip);
+    if(S.card.length===4){ calibrate(); if(S.H){ go(3); toast('定標完成！開始描裁片'); } else toast('四角太接近，請重設卡'); }
+    refresh();
+  }else if(S.mode==='trace'){
+    let pc=S.pieces[S.active]; if(!pc||pc.closed){ newPiece(); pc=S.pieces[S.active]; }
+    if(pc.pts.length>=3){ const[fx,fy]=i2s(pc.pts[0][0],pc.pts[0][1]);
+      if(Math.hypot(fx-sx,fy-sy)<=HIT*1.5){ pc.closed=true; toast('裁片已封閉'); refresh(); return; } }
+    pc.pts.push(ip); refresh();
+  }else if(S.mode==='verify'){
+    if(S.verify.length>=2)S.verify=[]; S.verify.push(ip); refresh();
+  }
+}
+
+/* ════════════════════ 9 · 步驟 / 工具列 / 結果 ════════════════════ */
+function go(step){
+  if(step===2&&!S.img)return;
+  if(step===3&&!S.H){ toast('請先完成信用卡定標'); step=2; }
+  S.step=step; S.mode = step===2?'card' : step===3?'trace' : S.mode;
+  paintSteps(); paintBar(); paintHint(); refresh();
+}
+function paintSteps(){
+  document.querySelectorAll('.step').forEach(el=>{
+    const n=+el.dataset.step; el.classList.toggle('on',n===S.step);
+    el.classList.toggle('done', (n===1&&S.img)||(n===2&&S.H));
+    el.classList.toggle('lock', (n===2&&!S.img)||(n===3&&!S.H));
+  });
+}
+function paintHint(){
+  const h=$('#hint'); let t='';
+  if(!S.img)t='';
+  else if(S.mode==='card')t=S.card.length<4?`順時針點信用卡四角 <b>${S.card.length}/4</b>`:'拖角可微調 · 切到「描裁片」繼續';
+  else if(S.mode==='trace'){const pc=S.pieces[S.active];
+    t = (pc&&pc.closed) ? '拖頂點微調 · 拖<b>邊中點空心圈</b>把直線拉成弧'
+      : (!pc||!pc.pts.length) ? '單指沿輪廓點頂點（按住看放大鏡，放開才落點）'
+      : (pc.pts.length<3) ? `已點 <b>${pc.pts.length}</b> 點 · 至少 3 點`
+      : `已點 <b>${pc.pts.length}</b> 點 · 按「完成這一片」或點回起點`;}
+  else if(S.mode==='template')t=S.tmpl?'拖紅點貼合衣服輪廓（右邊拖、左邊自動對稱）· 尺寸即時算':'下面選款式，會丟一個版型上來貼合';
+  else if(S.mode==='verify')t=S.verify.length<2?`點兩個已知距離的端點 <b>${S.verify.length}/2</b>`:'拖端點微調 · 對照下方實測值';
+  h.innerHTML=t; h.style.opacity=t?1:0;
+}
+function paintBar(){
+  const bar=$('#bar'); bar.innerHTML='';
+  if(!S.img){
+    const r=document.createElement('div');r.className='barP';
+    r.innerHTML='<button class="cta" id="cCam">📷 對齊拍攝</button><button class="cta sec" id="cPick">＋ 載入照片</button>';
+    bar.appendChild(r); $('#cCam').onclick=openCam; $('#cPick').onclick=()=>$('#fPick').click(); return;
+  }
+  const P=document.createElement('div');P.className='barP';bar.appendChild(P);
+  const U=document.createElement('div');U.className='barU';bar.appendChild(U);
+  const cta=(label,cls,fn,dis)=>{const b=document.createElement('button');b.className='cta '+(cls||'');b.innerHTML=label;b.disabled=!!dis;if(fn)b.onclick=fn;P.appendChild(b);return b;};
+  const sbtn=(label,cls,fn,dis)=>{const b=document.createElement('button');b.className='sbtn '+(cls||'');b.innerHTML=label;b.disabled=!!dis;if(fn)b.onclick=fn;U.appendChild(b);return b;};
+
+  if(S.mode==='card'){
+    if(S.H) cta('開始描裁片 →','ok',()=>go(3));
+    else    cta(`點信用卡四角 ${S.card.length}/4`,'',null,true);
+    cta('↩ 收回','sec',()=>{S.card.pop();calibrate();refresh();},!S.card.length);
+    sbtn('✕ 重設卡','danger',()=>{S.card=[];S.H=null;refresh();},!S.card.length);
+  } else if(S.mode==='trace'){
+    const pc=S.pieces[S.active];
+    if(!pc||pc.closed){
+      cta('＋ 描下一片','',()=>{newPiece();refresh();});
+      if(pc&&pc.closed) cta('↺ 改這片','sec',()=>{pc.closed=false;refresh();});
+    } else if(pc.pts.length>=3){
+      cta(`✓ 完成這一片（${pc.pts.length} 點）`,'ok',()=>{pc.closed=true;toast('完成！拖頂點微調、拖邊中點空心圈拉成弧');refresh();});
+      cta('↩ 收回','sec',()=>{pc.pts.pop();refresh();});
+    } else {
+      cta(`再點 ${3-pc.pts.length} 點完成`,'',null,true);
+      cta('↩ 收回','sec',()=>{if(pc.pts.length){pc.pts.pop();refresh();}},!pc.pts.length);
+    }
+  } else if(S.mode==='template'){
+    if(!S.tmpl){ Object.keys(GARMENTS).forEach((k,i)=>cta(GARMENTS[k].name, i===0?'ok':'sec', ()=>placeTmpl(k))); }
+    else { cta('↻ 重新置中','sec',()=>placeTmpl(S.tmpl.garment)); sbtn('✕ 移除款式','danger',()=>{S.tmpl=null;paintBar();paintHint();paintRes();render();}); }
+  } else if(S.mode==='verify'){
+    cta('清除核對','sec',()=>{S.verify=[];refresh();},!S.verify.length);
+  }
+  // 小工具列：模式切換(非定標時) + 單位 + 匯出 + 重來
+  if(S.mode!=='card'){
+    const seg=document.createElement('div');seg.className='segS';
+    seg.innerHTML=`<button class="${S.mode==='trace'?'on':''}" data-m="trace">描裁片</button><button class="${S.mode==='template'?'on':''}" data-m="template">款式</button><button class="${S.mode==='verify'?'on':''}" data-m="verify">核對</button>`;
+    U.appendChild(seg); seg.querySelectorAll('button').forEach(b=>b.onclick=()=>{S.mode=b.dataset.m;paintBar();paintHint();paintRes();render();});
+  }
+  const useg=document.createElement('div');useg.className='segS';
+  useg.innerHTML=`<button class="${S.unit==='cm'?'on':''}" data-u="cm">cm</button><button class="${S.unit==='mm'?'on':''}" data-u="mm">mm</button>`;
+  U.appendChild(useg); useg.querySelectorAll('button').forEach(b=>b.onclick=()=>{S.unit=b.dataset.u;refresh();});
+  const sp=document.createElement('div');sp.className='spacer';U.appendChild(sp);
+  const anyClosed=S.pieces.some(p=>p.closed);
+  sbtn('⤓SVG','',exportSVG,!anyClosed); sbtn('⤓JSON','',exportJSON,!anyClosed); sbtn('↺重來','',reset);
+}
+function paintRes(){
+  const res=$('#res'), wrap=$('#pieces'); wrap.innerHTML='';
+  const list=S.pieces.filter(p=>p.pts.length);
+  res.classList.toggle('empty', !S.H || (!list.length && !S.tmpl));
+  if(!S.H)return;
+  if(S.tmpl){ const g=GARMENTS[S.tmpl.garment], m=measureTmpl();
+    const el=document.createElement('div');el.className='pc act';
+    el.innerHTML=`<div class="pc-h"><span class="pc-sw" style="background:#bf5a2f"></span><span class="pc-nm">${g.name} · 尺寸</span><span class="pc-sp"></span><button class="pc-del" data-tdel="1" aria-label="移除">✕</button></div>
+      <div class="pom">${m.map(x=>`<div><b>${fmtLen(x.mm)}</b><small>${x.key}</small></div>`).join('')}</div>`;
+    el.querySelector('[data-tdel]').onclick=()=>{S.tmpl=null;paintBar();paintHint();render();paintRes();};
+    wrap.appendChild(el);
+  }
+  S.pieces.forEach((pc,i)=>{
+    if(!pc.pts.length)return;
+    const m=measure(pc), act=i===S.active;
+    const el=document.createElement('div'); el.className='pc'+(act?' act':'');
+    if(pc.closed&&m){
+      const nc=m.curved.filter(Boolean).length;
+      el.innerHTML=`
+        <div class="pc-h">
+          <span class="pc-sw" style="background:${pc.color}"></span>
+          <span class="pc-nm">裁片 ${i+1}</span><span class="pc-sp"></span>
+          ${act?'<span class="pc-badge">作用中</span>':''}
+          <button class="pc-del" data-del="${i}" aria-label="刪除">✕</button>
+        </div>
+        <div class="pc-stats">
+          <div><b>${fmtArea(m.area)}</b><small>面積</small></div>
+          <div><b>${fmtLen(m.perimeter)}</b><small>周長</small></div>
+          <div><b>${fmtLen(m.bbox.w)}×${fmtLen(m.bbox.h)}</b><small>外框</small></div>
+        </div>
+        <details class="pc-edges"><summary>邊長明細（${m.edges.length} 邊${nc?` · ${nc} 弧`:''}）▾</summary>
+          <div class="edges">${m.edges.map((L,j)=>`<i>${m.curved[j]?'⌒':''}邊${j+1} ${fmtLen(L)}</i>`).join('')}</div>
+        </details>`;
+    } else {
+      el.innerHTML=`<div class="pc-h">
+          <span class="pc-sw" style="background:${pc.color}"></span>
+          <span class="pc-nm">裁片 ${i+1}</span>
+          <span class="pc-kv">描繪中 · ${pc.pts.length} 點</span><span class="pc-sp"></span>
+          <button class="pc-del" data-del="${i}" aria-label="刪除">✕</button>
+        </div>`;
+    }
+    el.querySelector('.pc-h').onclick=ev=>{ if(ev.target.closest('[data-del]'))return; S.active=i; paintBar(); render(); paintRes(); };
+    el.querySelector('[data-del]').onclick=ev=>{ev.stopPropagation();S.pieces.splice(i,1);if(S.active>=S.pieces.length)S.active=Math.max(0,S.pieces.length-1);refresh();};
+    wrap.appendChild(el);
+  });
+}
+function newPiece(){ S.pieces.push({pts:[],closed:false,color:PALETTE[S.pieces.length%PALETTE.length]}); S.active=S.pieces.length-1; }
+function refresh(){ calibrate?0:0; paintSteps(); paintHint(); paintRes(); updateConf(); render(); }
+
+/* ════════════════════ 10 · 載圖 ════════════════════ */
+async function shrink(file,max=1600,q=0.72){
+  let w,h,draw;
+  try{ const bmp=await createImageBitmap(file,{imageOrientation:'from-image'});
+    w=bmp.width;h=bmp.height;draw=c=>{c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);bmp.close&&bmp.close();};
+  }catch(e){ const img=await new Promise((res,rej)=>{const i=new Image();const u=URL.createObjectURL(file);i.onload=()=>{URL.revokeObjectURL(u);res(i);};i.onerror=rej;i.src=u;});
+    w=img.naturalWidth;h=img.naturalHeight;draw=c=>c.getContext('2d').drawImage(img,0,0,c.width,c.height); }
+  const sc=Math.min(1,max/Math.max(w,h));
+  const c=document.createElement('canvas');c.width=Math.round(w*sc);c.height=Math.round(h*sc);draw(c);
+  return c;
+}
+async function useCanvasAsImage(c){    // 共用：一張 canvas → 進入量測流程
+  S.img=await createImageBitmap(c); S.imgW=c.width; S.imgH=c.height;
+  S.card=[];S.H=null;S.pieces=[];S.active=0;S.verify=[];S.tmpl=null;
+  $('#drop').style.display='none';
+  fitView(); go(2);
+}
+async function loadFile(file){
+  if(!file)return;
+  try{ const c=await shrink(file); await useCanvasAsImage(c); }
+  catch(e){ toast('讀圖失敗：'+e.message); }
+}
+$('#fPick').onchange=e=>loadFile(e.target.files[0]);
+$('#fCam').onchange=e=>loadFile(e.target.files[0]);
+$('#bPick').onclick=()=>$('#fPick').click();
+
+/* ════════════════════ 10b · 對齊拍攝（相機預覽 + 水平儀引導）════════════════════
+   iPhone 測距(ARKit) 網頁拿不到 → 改用 getUserMedia 預覽 + DeviceOrientation 水平儀，
+   引導使用者把手機拍到與桌面平行(俯拍)。拿不到相機/感測就退回系統相機。 */
+let camStream=null, orientOn=false;
+function levelState(beta,gamma,tol){ tol=tol||5; const b=beta||0,g=gamma||0; return {level:Math.abs(b)<=tol&&Math.abs(g)<=tol, off:Math.hypot(b,g)}; }
+async function reqOrient(){ try{ const D=window.DeviceOrientationEvent; if(D&&typeof D.requestPermission==='function') return (await D.requestPermission())==='granted'; return true; }catch(e){ return false; } }
+function onOrient(e){
+  if(e.beta==null&&e.gamma==null)return;
+  const st=levelState(e.beta,e.gamma,5);
+  $('#cam').classList.toggle('level',st.level);
+  const maxA=22,R=78, bx=clamp((e.gamma||0)/maxA,-1,1)*R, by=clamp((e.beta||0)/maxA,-1,1)*R;
+  const bub=$('#lvlBub'); if(bub)bub.style.transform=`translate(${bx}px,${by}px)`;
+  const t=$('#lvlText'); if(t)t.textContent=st.level?'水平 ✓ 可拍':'把手機放平、與桌面平行';
+}
+async function openCam(){
+  const granted=await reqOrient();
+  let stream;
+  try{ stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false}); }
+  catch(e){ toast('相機開不了，改用系統相機'); $('#fCam').click(); return; }
+  camStream=stream; const v=$('#camVid'); v.srcObject=stream; try{await v.play();}catch(e){}
+  $('#cam').classList.add('on');
+  if(granted){ window.addEventListener('deviceorientation',onOrient); orientOn=true; }
+  else { const t=$('#lvlText'); if(t)t.textContent='（此裝置未提供水平感測，盡量目視拍正）'; }
+}
+function closeCam(){
+  if(orientOn){ window.removeEventListener('deviceorientation',onOrient); orientOn=false; }
+  if(camStream){ camStream.getTracks().forEach(t=>t.stop()); camStream=null; }
+  const v=$('#camVid'); if(v)v.srcObject=null; $('#cam').classList.remove('on','level');
+}
+async function shootCam(){
+  const v=$('#camVid'); const W=v.videoWidth,H=v.videoHeight; if(!W){toast('相機還沒準備好');return;}
+  const max=1600, sc=Math.min(1,max/Math.max(W,H));
+  const c=document.createElement('canvas'); c.width=Math.round(W*sc); c.height=Math.round(H*sc);
+  c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+  closeCam(); await useCanvasAsImage(c); toast('拍好了！順時針點信用卡四角');
+}
+$('#bLevelCam').onclick=openCam;
+$('#camClose').onclick=closeCam;
+$('#camShoot').onclick=shootCam;
+
+/* ════════════════════ 11 · 匯出（SVG 1:1 / JSON）════════════════════ */
+const deliver=async(blob,filename,mime)=>{
+  try{const f=new File([blob],filename,{type:mime});
+    if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:filename});return;}
+  }catch(e){if(e&&e.name==='AbortError')return;}
+  const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=filename;
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);
+};
+function stamp(){const d=new Date();const p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`;}
+function exportSVG(){
+  const ms=S.pieces.filter(p=>p.closed).map(measure).filter(Boolean);
+  if(!ms.length){toast('先封閉至少一個裁片');return;}
+  let minx=1e9,miny=1e9,maxx=-1e9,maxy=-1e9;
+  ms.forEach(m=>m.dense.forEach(([u,v])=>{minx=Math.min(minx,u);miny=Math.min(miny,v);maxx=Math.max(maxx,u);maxy=Math.max(maxy,v);}));
+  const pad=8, W=(maxx-minx)+pad*2, H=(maxy-miny)+pad*2;
+  const paths=ms.map((m,i)=>{
+    const d=m.dense.map(([u,v],j)=>`${j?'L':'M'}${(u-minx+pad).toFixed(2)} ${(v-miny+pad).toFixed(2)}`).join(' ')+' Z';  // dense=含弧形取樣 → 1:1 形狀含曲線
+    const c=centroid(m.mm);
+    return `<path d="${d}" fill="none" stroke="${PALETTE[i%PALETTE.length]}" stroke-width="0.5"/>`+
+           `<text x="${(c[0]-minx+pad).toFixed(1)}" y="${(c[1]-miny+pad).toFixed(1)}" font-size="6" fill="#888" text-anchor="middle">裁片${i+1} · ${(m.area/100).toFixed(0)}cm²</text>`;
+  }).join('\n  ');
+  const svg=`<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${W.toFixed(1)}mm" height="${H.toFixed(1)}mm" viewBox="0 0 ${W.toFixed(1)} ${H.toFixed(1)}">
+  <!-- 裁片量測台 1:1 原寸(mm)。列印請選「實際大小/100%」，可拼接成紙版。 -->
+  <rect x="0" y="0" width="${W.toFixed(1)}" height="${H.toFixed(1)}" fill="#fff"/>
+  ${paths}
+</svg>`;
+  deliver(new Blob([svg],{type:'image/svg+xml'}),`裁片_${stamp()}.svg`,'image/svg+xml');
+  toast('SVG（1:1 原寸）已匯出');
+}
+function exportJSON(){
+  const data={app:'card-measure',v:1,unit:'mm',card:{w:CARD_W,h:CARD_H},exportedAt:Date.now(),
+    pieces:S.pieces.filter(p=>p.closed).map((p,i)=>{const m=measure(p);return{
+      name:'裁片'+(i+1),mm_points:m.mm.map(a=>[+a[0].toFixed(2),+a[1].toFixed(2)]),
+      perimeter_mm:+m.perimeter.toFixed(1),area_mm2:+m.area.toFixed(1),
+      bbox_mm:{w:+m.bbox.w.toFixed(1),h:+m.bbox.h.toFixed(1)},edges_mm:m.edges.map(e=>+e.toFixed(1)),
+      curved_edges:m.curved, outline_mm:m.dense.map(a=>[+a[0].toFixed(2),+a[1].toFixed(2)])};})};  // outline=含弧形取樣的真實輪廓
+  if(!data.pieces.length){toast('先封閉至少一個裁片');return;}
+  deliver(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),`裁片量測_${stamp()}.json`,'application/json');
+  toast('量測 JSON 已匯出');
+}
+function reset(){ if(!confirm('清空目前所有定標與裁片？'))return;
+  S.img=null;S.card=[];S.H=null;S.pieces=[];S.verify=[];S.active=0;S.tmpl=null;
+  $('#drop').style.display='flex'; go(1); }
+
+/* ════════════════════ 12 · 雜項 ════════════════════ */
+let toastT;
+function toast(m){const el=$('#toast');el.textContent=m;el.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>el.classList.remove('show'),2200);}
+$('#helpBtn').onclick=()=>$('#modal').classList.add('show');
+$('#closeHelp').onclick=()=>$('#modal').classList.remove('show');
+$('#modal').onclick=e=>{if(e.target===$('#modal'))$('#modal').classList.remove('show');};
+document.querySelectorAll('.step').forEach(el=>el.onclick=()=>{if(!el.classList.contains('lock'))go(+el.dataset.step);});
+window.addEventListener('resize',resize);
+
+/* ════════════════════ 13 · ?embed 封面（程序生成，無互動）════════════════════ */
+function drawDemo(){
+  const W=cv.width,H=cv.height,S0=Math.min(W,H);
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.fillStyle='#16130f';ctx.fillRect(0,0,W,H);
+  ctx.translate(W/2,H/2); const u=S0/620;
+  // T 恤輪廓
+  ctx.beginPath();
+  const tee=[[-150,-150],[-90,-180],[-50,-150],[50,-150],[90,-180],[150,-150],[110,-90],[80,-110],[80,180],[-80,180],[-80,-110],[-110,-90]];
+  tee.forEach((p,i)=>{const x=p[0]*u,y=p[1]*u;i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.closePath();
+  ctx.fillStyle='rgba(191,90,47,.13)';ctx.fill();
+  ctx.lineWidth=2.4;ctx.strokeStyle='#bf5a2f';ctx.stroke();
+  tee.forEach(p=>{ctx.beginPath();ctx.arc(p[0]*u,p[1]*u,4.5,0,7);ctx.fillStyle='#ffce8a';ctx.fill();ctx.lineWidth=1.6;ctx.strokeStyle='#fff';ctx.stroke();});
+  // 信用卡
+  ctx.save();ctx.translate(120*u,150*u);ctx.rotate(-.13);
+  ctx.fillStyle='rgba(255,206,138,.16)';ctx.strokeStyle='#ffce8a';ctx.lineWidth=2;ctx.setLineDash([6,4]);
+  roundRect(-43*u,-27*u,86*u,54*u,5*u);ctx.fill();ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle='#ffce8a';ctx.font=`700 ${13*u}px ${getCSS('--sans')}`;ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText('85.6mm',0,0);ctx.restore();
+  // 尺寸標
+  ctx.fillStyle='rgba(20,17,13,.82)';ctx.strokeStyle='#bf5a2f';
+  const lab=(x,y,t)=>{ctx.font=`600 ${12*u}px ${getCSS('--sans')}`;const w=ctx.measureText(t).width+12*u;
+    ctx.fillStyle='rgba(20,17,13,.82)';roundRect(x-w/2,y-10*u,w,20*u,5*u);ctx.fill();ctx.fillStyle='#fff';ctx.fillText(t,x,y+u);};
+  lab(0,-150*u,'肩寬 46.0 cm');lab(135*u,30*u,'胸寬 52.0 cm');lab(0,180*u,'衣長 71.0 cm');
+  ctx.font=`800 ${20*u}px ${getCSS('--serif')}`;ctx.fillStyle='#f3e6d2';ctx.fillText('裁片量測台',0,-235*u);
+  ctx.font=`500 ${11*u}px ${getCSS('--sans')}`;ctx.fillStyle='#9c8f78';ctx.fillText('信用卡定標 · 描輪廓 · 真實尺寸湧現',0,-212*u);
+}
+
+/* ════════════════════ 15 · 款式模板（engine/domain：加款式＝加一筆表）════════════════════
+   每個款式 = {命名地標 points / 輪廓順序 outline / 標準量測 pom}。引擎不認識「T恤」，只吃表。
+   平鋪上衣左右對稱 → 只存「右半+中軸」地標，左半由「對稱軸鏡像」即時算出。 */
+const GARMENTS={
+  tee:{ name:'T 恤（短袖）',
+    points:[
+      {id:'neckCtr',     label:'領中', side:'center', x:0.50, y:0.16},
+      {id:'shoulderNeck',label:'肩頸', side:'right',  x:0.60, y:0.10},
+      {id:'shoulderEnd', label:'肩點', side:'right',  x:0.74, y:0.14},
+      {id:'sleeveOut',   label:'袖口外',side:'right', x:0.93, y:0.30},
+      {id:'sleeveIn',    label:'袖口內',side:'right', x:0.77, y:0.34},
+      {id:'underarm',    label:'腋下', side:'right',  x:0.71, y:0.38},
+      {id:'hemSide',     label:'擺側', side:'right',  x:0.70, y:0.95},
+      {id:'hemCtr',      label:'擺中', side:'center', x:0.50, y:0.97},
+    ],
+    outline:['neckCtr','shoulderNeck','shoulderEnd','sleeveOut','sleeveIn','underarm','hemSide','hemCtr'],
+    pom:[
+      {key:'肩寬', type:'mirror', p:'shoulderEnd'},
+      {key:'胸寬', type:'mirror', p:'underarm'},
+      {key:'下擺寬',type:'mirror', p:'hemSide'},
+      {key:'領寬', type:'mirror', p:'shoulderNeck'},
+      {key:'衣長', type:'span',   a:'shoulderNeck', b:'hemCtr'},
+      {key:'袖長', type:'span',   a:'shoulderEnd',  b:'sleeveOut'},
+      {key:'袖口', type:'span',   a:'sleeveOut',    b:'sleeveIn'},
+      {key:'領深', type:'drop',   p:'shoulderNeck'},
+    ],
+  },
+};
+const gPt=(g,id)=>g.points.find(p=>p.id===id);
+function tmplAxis(){ return [S.tmpl.pts.neckCtr, S.tmpl.pts.hemCtr]; }
+function mirrorPt(p,A,B){ const dx=B[0]-A[0],dy=B[1]-A[1],dd=dx*dx+dy*dy||1;
+  const t=((p[0]-A[0])*dx+(p[1]-A[1])*dy)/dd, cx=A[0]+t*dx, cy=A[1]+t*dy; return [2*cx-p[0],2*cy-p[1]]; }
+function placeTmpl(garment){
+  const g=GARMENTS[garment], bx=S.imgW*0.16,bw=S.imgW*0.68,by=S.imgH*0.07,bh=S.imgH*0.9, pts={};
+  g.points.forEach(p=>pts[p.id]=[bx+p.x*bw, by+p.y*bh]);
+  S.tmpl={garment,pts}; S.mode='template'; paintBar(); paintHint(); paintRes(); render();
+}
+function tmplOutline(){
+  const g=GARMENTS[S.tmpl.garment],P=S.tmpl.pts,[A,B]=tmplAxis();
+  const fwd=g.outline.map(id=>P[id]);
+  const back=g.outline.filter(id=>gPt(g,id).side==='right').reverse().map(id=>mirrorPt(P[id],A,B));
+  return fwd.concat(back);
+}
+function measureTmpl(){
+  if(!S.H||!S.tmpl)return null;
+  const g=GARMENTS[S.tmpl.garment],P=S.tmpl.pts,[A,B]=tmplAxis();
+  const mmId=id=>applyH(S.H,P[id][0],P[id][1]), mmP=p=>applyH(S.H,p[0],p[1]), D=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+  return g.pom.map(def=>{ let a,b;
+    if(def.type==='mirror'){ a=mmP(P[def.p]); b=mmP(mirrorPt(P[def.p],A,B)); }
+    else if(def.type==='span'){ a=mmId(def.a); b=mmId(def.b); }
+    else { a=mmId('neckCtr'); const m=mirrorPt(P[def.p],A,B); b=mmP([(P[def.p][0]+m[0])/2,(P[def.p][1]+m[1])/2]); }
+    return {key:def.key, mm:D(a,b)};
+  });
+}
+function hitCard(sx,sy){ for(let i=0;i<S.card.length;i++){const[x,y]=i2s(S.card[i][0],S.card[i][1]);if(Math.hypot(x-sx,y-sy)<=HIT)return{kind:'card',arr:S.card,idx:i};} return null; }
+function hitTmpl(sx,sy){ if(!S.tmpl)return null;
+  for(const p of GARMENTS[S.tmpl.garment].points){ const ip=S.tmpl.pts[p.id],[x,y]=i2s(ip[0],ip[1]); if(Math.hypot(x-sx,y-sy)<=HIT)return{kind:'tmpl',id:p.id}; } return null; }
+function drawTmpl(){
+  if(!S.tmpl)return;
+  const g=GARMENTS[S.tmpl.garment],P=S.tmpl.pts,[A,B]=tmplAxis(),act=S.mode==='template', out=tmplOutline();
+  ctx.beginPath(); out.forEach((p,i)=>{const[x,y]=i2s(p[0],p[1]);i?ctx.lineTo(x,y):ctx.moveTo(x,y);}); ctx.closePath();
+  ctx.globalAlpha=act?.14:.06;ctx.fillStyle='#bf5a2f';ctx.fill();ctx.globalAlpha=1;
+  ctx.lineWidth=act?2.5:1.6;ctx.strokeStyle='#bf5a2f';ctx.stroke();
+  if(act){
+    const[ax,ay]=i2s(A[0],A[1]),[bx,by]=i2s(B[0],B[1]);
+    ctx.beginPath();ctx.moveTo(ax,ay);ctx.lineTo(bx,by);ctx.lineWidth=1.5;ctx.setLineDash([4,5]);ctx.strokeStyle='rgba(255,255,255,.55)';ctx.stroke();ctx.setLineDash([]);
+    g.points.filter(p=>p.side==='right').forEach(p=>{const m=mirrorPt(P[p.id],A,B),[x,y]=i2s(m[0],m[1]);ctx.beginPath();ctx.arc(x,y,4,0,7);ctx.fillStyle='rgba(255,255,255,.55)';ctx.fill();});
+    const mm=measureTmpl(), get=k=>mm.find(x=>x.key===k).mm;
+    const ua=P.underarm,uam=mirrorPt(ua,A,B),[u1x,u1y]=i2s(ua[0],ua[1]),[u2x,u2y]=i2s(uam[0],uam[1]); chip((u1x+u2x)/2,(u1y+u2y)/2,'胸 '+fmtLen(get('胸寬')),'rgba(20,17,13,.86)');
+    const[snx,sny]=i2s(P.shoulderNeck[0],P.shoulderNeck[1]),[hcx,hcy]=i2s(P.hemCtr[0],P.hemCtr[1]); chip((snx+hcx)/2,(sny+hcy)/2,'衣長 '+fmtLen(get('衣長')),'rgba(20,17,13,.86)');
+  }
+  g.points.forEach(p=>{const ip=P[p.id],[x,y]=i2s(ip[0],ip[1]);
+    ctx.beginPath();ctx.arc(x,y,act?6:4.5,0,7);ctx.fillStyle='#bf5a2f';ctx.fill();ctx.lineWidth=2;ctx.strokeStyle='#fff';ctx.stroke();
+    if(act)chip(x,y-15,p.label,'rgba(20,17,13,.72)');
+  });
+}
+
+/* ════════════════════ 14 · headless 測試鉤子 ════════════════════ */
+window.__app={
+  S, calibrate, measure, applyH, computeH, localScale, levelState, refresh, paintBar, paintRes, placeTmpl, measureTmpl, mirrorPt, GARMENTS,
+  // 合成已知案例驗湧現：卡 171.2×108px(=0.5mm/px)、100×100px... 方塊 → 100mm 方
+  test(){
+    S.imgW=800;S.imgH=600;
+    S.card=[[100,100],[271.2,100],[271.2,208],[100,208]]; // 171.2×108 px
+    calibrate();
+    const sq={pts:[[100,100],[300,100],[300,300],[100,300]],closed:true,color:'#000'};
+    const m=measure(sq);
+    const cardMM=S.card.map(p=>applyH(S.H,p[0],p[1]));
+    return { H:!!S.H, scaleCard:+S.scaleCard.toFixed(4),
+      cardW:+Math.hypot(cardMM[1][0]-cardMM[0][0],cardMM[1][1]-cardMM[0][1]).toFixed(3),
+      cardH:+Math.hypot(cardMM[2][0]-cardMM[1][0],cardMM[2][1]-cardMM[1][1]).toFixed(3),
+      squareEdge:+m.edges[0].toFixed(2), perimeter:+m.perimeter.toFixed(2),
+      area:+m.area.toFixed(1), bbox:{w:+m.bbox.w.toFixed(2),h:+m.bbox.h.toFixed(2)} };
+  },
+  testLevel(){ return { flat:levelState(0,0).level, tiltFB:levelState(12,2).level, tiltLR:levelState(2,12).level, edge:levelState(5,5).level, off10:+levelState(6,8).off.toFixed(2) }; }
+};
+
+/* ════════════════════ boot ════════════════════ */
+function boot(){
+  if(EMBED){document.body.classList.add('embed');}
+  resize();
+  if(window.ResizeObserver){ try{ new ResizeObserver(resize).observe(stage); }catch(e){} }  // iPhone 工具列收合改變高度 → 即時同步畫布緩衝，消除點擊位移
+  paintSteps();paintBar();paintHint();
+}
+boot();
+</script>
+</body>
+</html>

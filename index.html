@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover">
+<title>QC 工具箱</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="QC 工具箱">
+<meta name="theme-color" content="#2f6f8f" id="themeColorMeta">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.svg">
+<!--
+═══════════════════════════════════════════════════════════════════════════
+  QC 工具箱 · 首頁（手機桌面 / springboard）· 展示版（全假資料/通用工具，無敏感資料）
+  · 工具 data-driven：TOOLS 陣列加一筆 = 桌面多一個 App 圖示（→ folder/index.html）
+  · 站殼沿用 internal-tools / textile-tools；主題 localStorage 'qctoolbox_theme'
+═══════════════════════════════════════════════════════════════════════════
+-->
+<style>
+  :root{
+    --bg:#eef2f5; --panel:#ffffff; --ink:#1f2733; --muted:#6b7686;
+    --line:#dce3ea; --accent:#2f6f8f; --accent2:#245a76;
+    --sans:"PingFang TC","Microsoft JhengHei","微軟正黑體","Noto Sans TC",-apple-system,system-ui,"Helvetica Neue",Arial,sans-serif;
+  }
+  html[data-dark="1"]{ --bg:#0f1620; --panel:#1a2430; --ink:#eaf1f7; --muted:#8a98a8; --line:#2c3a48; }
+  *{box-sizing:border-box}
+  html,body{margin:0;min-height:100%}
+  body{color:var(--ink);font-family:var(--sans);background:var(--bg);
+    -webkit-font-smoothing:antialiased;min-height:100dvh;
+    background-image:
+      radial-gradient(120% 80% at 50% -10%, color-mix(in srgb,var(--accent) 18%,transparent), transparent 60%),
+      radial-gradient(color-mix(in srgb,var(--ink) 5%,transparent) 1px,transparent 1px);
+    background-size:auto, 24px 24px;
+    transition:background .25s,color .2s;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+  .wrap{max-width:620px;margin:0 auto;padding:24px 18px 40px;min-height:100dvh;display:flex;flex-direction:column}
+  .bar{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+  .bar .hi{font:700 12px var(--sans);letter-spacing:.16em;color:var(--accent);text-transform:uppercase}
+  .gear{width:40px;height:40px;border:0;background:color-mix(in srgb,var(--panel) 70%,transparent);backdrop-filter:blur(6px);
+    border:1px solid var(--line);border-radius:50%;cursor:pointer;font-size:18px;line-height:1;color:var(--ink);display:flex;align-items:center;justify-content:center}
+  .gear:active{transform:scale(.92)}
+  h1{font:800 30px/1.1 var(--sans);margin:6px 0 4px}
+  .sub{font:400 13px/1.6 var(--sans);color:var(--muted);margin:0 0 26px;max-width:460px}
+  .home{display:grid;grid-template-columns:repeat(4,1fr);gap:22px 10px;align-content:start}
+  @media(max-width:380px){.home{grid-template-columns:repeat(3,1fr)}}
+  .app{display:flex;flex-direction:column;align-items:center;gap:8px;text-decoration:none;color:inherit;-webkit-tap-highlight-color:transparent}
+  .icon{position:relative;width:100%;max-width:74px;aspect-ratio:1;border-radius:23%;
+    box-shadow:0 8px 20px rgba(20,40,60,.22), inset 0 1px 0 rgba(255,255,255,.25);
+    overflow:hidden;transition:transform .14s}
+  .app:active .icon{transform:scale(.9)}
+  .icon svg{position:absolute;inset:0;width:100%;height:100%}
+  .icon .gloss{position:absolute;inset:0;background:linear-gradient(160deg,rgba(255,255,255,.28),transparent 42%)}
+  .app .label{font:600 12px/1.25 var(--sans);text-align:center;max-width:84px;
+    overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .app.soon .icon{box-shadow:none;border:2px dashed var(--line);background:transparent;display:flex;align-items:center;justify-content:center}
+  .app.soon .icon .plus{font:200 30px var(--sans);color:var(--muted)}
+  .app.soon .label{color:var(--muted)}
+  .spacer{flex:1;min-height:20px}
+  .foot{font:400 11px/1.7 var(--sans);color:var(--muted);text-align:center;margin-top:24px}
+  .foot b{color:var(--accent2)}
+  .backdrop{position:fixed;inset:0;background:rgba(8,16,24,.42);opacity:0;pointer-events:none;transition:.22s;z-index:30;backdrop-filter:blur(2px)}
+  .backdrop.on{opacity:1;pointer-events:auto}
+  .drawer{position:fixed;left:0;right:0;bottom:0;z-index:31;background:var(--panel);
+    border-top-left-radius:22px;border-top-right-radius:22px;border-top:1px solid var(--line);
+    box-shadow:0 -12px 40px rgba(10,25,40,.22);padding:10px 20px calc(24px + env(safe-area-inset-bottom));
+    transform:translateY(110%);transition:transform .28s cubic-bezier(.3,.8,.3,1);max-width:620px;margin:0 auto}
+  .drawer.on{transform:translateY(0)}
+  .grip{width:40px;height:5px;border-radius:3px;background:var(--line);margin:4px auto 16px}
+  .dtitle{font:700 11px var(--sans);letter-spacing:.05em;color:var(--muted);text-transform:uppercase;margin-bottom:14px}
+  .crow{display:flex;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+  .crow:last-child{margin-bottom:0}
+  .ckey{font:600 13px var(--sans);color:var(--ink);width:58px;flex:none}
+  .seg{display:flex;gap:6px;flex:1;min-width:190px}
+  .seg button{flex:1;font:600 13px var(--sans);padding:11px 4px;border:1px solid var(--line);background:var(--bg);border-radius:11px;cursor:pointer;color:var(--ink);transition:.14s;line-height:1.25}
+  .seg button.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,transparent)}
+  .swatches{display:flex;gap:11px;flex:1;flex-wrap:wrap}
+  .swatches button{width:32px;height:32px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0;transition:.14s;box-shadow:0 2px 6px rgba(0,0,0,.12)}
+  .swatches button.on{border-color:var(--ink);transform:scale(1.14)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <span class="hi" id="hi">MK QC</span>
+    <button class="gear" id="gear" title="外觀設定" aria-label="外觀設定">⚙︎</button>
+  </div>
+  <h1>QC 工具箱</h1>
+  <p class="sub">現場 QC / 紡織 / 染整自建小工具。點圖示打開，零相依、可離線、加到主畫面即 App。（展示版・示範資料）</p>
+
+  <div class="home" id="home"></div>
+
+  <div class="spacer"></div>
+  <p class="foot">展示版 · 全示範資料 · <b>加到主畫面</b>就是離線 App</p>
+</div>
+
+<div class="backdrop" id="backdrop"></div>
+<div class="drawer" id="drawer">
+  <div class="grip"></div>
+  <div class="dtitle">⚙︎ 外觀設定 · 全站同步</div>
+  <div class="crow">
+    <span class="ckey">外觀</span>
+    <div class="seg" id="segDark"><button data-v="0">☀︎ 淺色</button><button data-v="1">☾ 深色</button></div>
+  </div>
+  <div class="crow">
+    <span class="ckey">主題色</span>
+    <div class="swatches" id="swatches"></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+var THEME_KEY='qctoolbox_theme';
+var ACCENTS=[
+  {k:'steel', a:'#2f6f8f', a2:'#245a76'},
+  {k:'terra', a:'#bf5a2f', a2:'#a64824'},
+  {k:'green', a:'#2e7d52', a2:'#246340'},
+  {k:'gold',  a:'#c2922f', a2:'#a37a26'},
+  {k:'purple',a:'#8e5bbf', a2:'#74489c'},
+  {k:'teal',  a:'#1a9b8e', a2:'#147a70'}
+];
+function loadTheme(){ try{return JSON.parse(localStorage.getItem(THEME_KEY))||{}}catch(e){return{}} }
+function saveTheme(t){ try{localStorage.setItem(THEME_KEY,JSON.stringify(t))}catch(e){} }
+function applyTheme(){
+  var t=loadTheme(), r=document.documentElement;
+  r.setAttribute('data-dark', t.dark?'1':'0');
+  var ac=ACCENTS.filter(function(x){return x.k===t.accentKey;})[0]||ACCENTS[0];
+  r.style.setProperty('--accent',ac.a); r.style.setProperty('--accent2',ac.a2);
+  if(t.accentKey!==ac.k){ t.accentKey=ac.k; saveTheme(t); }
+  var meta=document.getElementById('themeColorMeta'); if(meta) meta.setAttribute('content', t.dark?'#0f1620':ac.a);
+  syncConsole(t,ac);
+}
+function syncConsole(t,ac){
+  [].forEach.call(document.querySelectorAll('#segDark button'),function(b){ b.classList.toggle('on', b.dataset.v===(t.dark?'1':'0')); });
+  [].forEach.call(document.querySelectorAll('#swatches button'),function(b){ b.classList.toggle('on', b.dataset.k===ac.k); });
+}
+function buildSwatches(){
+  var box=document.getElementById('swatches');
+  box.innerHTML=ACCENTS.map(function(x){ return '<button data-k="'+x.k+'" title="'+x.k+'" style="background:'+x.a+'"></button>'; }).join('');
+  box.addEventListener('click',function(e){ var b=e.target.closest('button'); if(!b)return; var t=loadTheme(); t.accentKey=b.dataset.k; saveTheme(t); applyTheme(); });
+}
+function bindConsole(){
+  document.getElementById('segDark').addEventListener('click',function(e){ var b=e.target.closest('button'); if(!b)return; var t=loadTheme(); t.dark=b.dataset.v==='1'; saveTheme(t); applyTheme(); });
+}
+window.addEventListener('storage',function(e){ if(e.key===THEME_KEY) applyTheme(); });
+function openDrawer(o){ document.getElementById('drawer').classList.toggle('on',o); document.getElementById('backdrop').classList.toggle('on',o); }
+function bindDrawer(){
+  document.getElementById('gear').addEventListener('click',function(){ openDrawer(!document.getElementById('drawer').classList.contains('on')); });
+  document.getElementById('backdrop').addEventListener('click',function(){ openDrawer(false); });
+}
+
+/* ════ 工具桌面（加工具 = TOOLS 加一筆 → folder/index.html） ════ */
+var SVGNS='http://www.w3.org/2000/svg';
+var TOOLS=[
+  { title:'FabQC 驗布', folder:'fabqc', bg:'linear-gradient(150deg,#3a8fb0,#245a76)',
+    icon:'<svg viewBox="0 0 100 100" fill="none" xmlns="'+SVGNS+'">'+
+      '<rect x="20" y="30" width="44" height="40" rx="7" stroke="#fff" stroke-width="4"/>'+
+      '<ellipse cx="64" cy="50" rx="7" ry="20" stroke="#fff" stroke-width="4"/>'+
+      '<path d="M28 41 H54 M28 50 H54 M28 59 H54" stroke="#fff" stroke-width="2.6" opacity=".72" stroke-linecap="round"/>'+
+      '<circle cx="71" cy="72" r="15" fill="#fff"/>'+
+      '<path d="M64 72 l5 5 l10 -12" stroke="#245a76" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
+  { title:'裁片量測', folder:'card-measure', bg:'linear-gradient(150deg,#d8743f,#a6432a)',
+    icon:'<svg viewBox="0 0 100 100" fill="none" xmlns="'+SVGNS+'">'+
+      '<path d="M35 31 L29 27 L22 33 L29 41 L33 38 L33 76 L67 76 L67 38 L71 41 L78 33 L71 27 L65 31 Q50 37 35 31 Z" stroke="#fff" stroke-width="4" stroke-linejoin="round"/>'+
+      '<g transform="rotate(-10 64 64)"><rect x="52" y="56" width="26" height="16" rx="2.5" stroke="#fff" stroke-width="2.6" stroke-dasharray="5 3.5" opacity=".92"/></g>'+
+      '<g fill="#fff"><circle cx="29" cy="27" r="3.4"/><circle cx="71" cy="27" r="3.4"/><circle cx="67" cy="76" r="3.4"/><circle cx="33" cy="76" r="3.4"/></g></svg>' },
+  { title:'換片率模擬', folder:'cut-loss', bg:'linear-gradient(150deg,#9a6cc9,#6a3fa0)',
+    icon:'<svg viewBox="0 0 100 100" fill="none" xmlns="'+SVGNS+'">'+
+      '<rect x="20" y="22" width="60" height="56" rx="5" stroke="#fff" stroke-width="3.4"/>'+
+      '<path d="M30 33 h17 v15 h-17 z M53 33 h17 v15 h-17 z M30 53 h17 v15 h-17 z M53 53 h17 v15 h-17 z" stroke="#fff" stroke-width="2.2" opacity=".75"/>'+
+      '<circle cx="61" cy="60" r="6.5" fill="#ff6b6b"/></svg>' },
+  { title:'水分回報', folder:'dye-moisture', bg:'linear-gradient(150deg,#22afbd,#147a70)',
+    icon:'<svg viewBox="0 0 100 100" fill="none" xmlns="'+SVGNS+'">'+
+      '<path d="M50 22 C50 22 30 47 30 60 a20 20 0 0 0 40 0 C70 47 50 22 50 22 Z" stroke="#fff" stroke-width="4" fill="none"/>'+
+      '<path d="M43 57 a8 8 0 0 0 5 11" stroke="#fff" stroke-width="2.8" fill="none" opacity=".75" stroke-linecap="round"/></svg>' }
+];
+function buildHome(){
+  var home=document.getElementById('home');
+  TOOLS.forEach(function(t){
+    var a=document.createElement('a'); a.className='app'; a.href=t.folder+'/index.html';
+    a.innerHTML='<span class="icon" style="background:'+t.bg+'">'+t.icon+'<span class="gloss"></span></span>'+
+                '<span class="label">'+t.title+'</span>';
+    home.appendChild(a);
+  });
+  var soon=document.createElement('div'); soon.className='app soon';
+  soon.innerHTML='<span class="icon"><span class="plus">＋</span></span><span class="label">更多籌備中</span>';
+  home.appendChild(soon);
+}
+buildSwatches(); bindConsole(); bindDrawer(); buildHome(); applyTheme();
+if('serviceWorker' in navigator && location.protocol.startsWith('http'))
+  window.addEventListener('load',function(){ navigator.serviceWorker.register('sw.js').catch(function(){}); });
+window.__home={ theme:function(){return loadTheme();}, tools:function(){return TOOLS.map(function(t){return t.folder;});} };
+</script>
+</body>
+</html>
